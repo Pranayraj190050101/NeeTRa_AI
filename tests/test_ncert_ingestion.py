@@ -4,8 +4,8 @@ Covers the whole chain the feature promises:
 
 * **filename codes** (``kebo101.pdf`` -> Biology / Class 11 / chapter 1) and
   descriptive names;
-* **chapter-title extraction** from a PDF's text layer, with the Biology
-  catalogue as a fallback;
+* **chapter-title resolution** from NCERT codes, with text extraction for
+  chapters outside the catalogue;
 * the **loader** attaching ``ncert_*`` metadata while leaving non-NCERT files
   exactly as before, and recording per-file failures;
 * the **end-to-end pipeline** building a real (fake-embedding) FAISS index and
@@ -111,6 +111,8 @@ def test_parse_next_chapter_and_class12() -> None:
     assert parse_ncert_filename("kebo102")[2] == 2
     subject, klass, chapter, _ = parse_ncert_filename("cebo201")
     assert (subject, klass, chapter) == (Subject.BIOLOGY, "12", 1)
+    subject, klass, chapter, _ = parse_ncert_filename("lebo101")
+    assert (subject, klass, chapter) == (Subject.BIOLOGY, "12", 1)
 
 
 def test_parse_physics_code() -> None:
@@ -135,7 +137,7 @@ def test_parse_plain_name_is_not_ncert() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. Title extraction (content first, catalogue second)
+# 2. Title extraction (canonical code title before subsection text)
 # ---------------------------------------------------------------------------
 def test_extract_title_from_chapter_then_heading_line() -> None:
     title = extract_chapter_title(
@@ -144,14 +146,14 @@ def test_extract_title_from_chapter_then_heading_line() -> None:
     assert title == "The Living World"
 
 
-def test_extract_title_inline_colon() -> None:
+def test_extract_title_prefers_canonical_title_to_subsection_heading() -> None:
     title = extract_chapter_title(
-        ["Chapter 2: Biological Classification and its five kingdoms."],
+        ["Chapter 2.1: Kingdom Monera"],
         subject=Subject.BIOLOGY,
         klass="11",
         chapter_number=2,
     )
-    assert title == "Biological Classification and its five kingdoms"
+    assert title == "Biological Classification"
 
 
 def test_extract_title_falls_back_to_biology_catalogue() -> None:
@@ -159,6 +161,16 @@ def test_extract_title_falls_back_to_biology_catalogue() -> None:
         PLANT_KINGDOM_BODY, subject=Subject.BIOLOGY, klass="11", chapter_number=3
     )
     assert title == "Plant Kingdom"
+
+
+def test_catalogue_covers_remaining_class11_biology_chapters() -> None:
+    title = extract_chapter_title(
+        ["Chapter 19.1: Excretory Products"],
+        subject=Subject.BIOLOGY,
+        klass="11",
+        chapter_number=19,
+    )
+    assert title == "Excretory Products and their Elimination"
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +253,24 @@ def test_loader_records_corrupt_file_as_failure(settings: Settings) -> None:
     failures = {failure["file"] for failure in loader.failures}
     assert "kebo102.pdf" in failures
     assert good.name == "kebo101.pdf"
+
+
+def test_loader_records_page_extraction_failures(settings: Settings, monkeypatch) -> None:
+    class BrokenPage:
+        def extract_text(self) -> str:
+            raise ValueError("invalid content stream")
+
+    class Reader:
+        is_encrypted = False
+        pages = [BrokenPage()]
+
+    monkeypatch.setattr("rag.document_loader.PdfReader", lambda _path: Reader())
+    loader = PDFDocumentLoader(settings)
+
+    assert loader.load_file(settings.data_dir / "biology" / "kebo101.pdf") == []
+    assert loader.failures == [
+        {"file": "kebo101.pdf", "error": "page 1 could not be parsed: invalid content stream"}
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -5,9 +5,10 @@ variable prefixed with ``NEET_`` (a local ``.env`` file is loaded
 automatically).  Provider selection deliberately uses prefix-free names so a
 ``.env`` reads naturally::
 
-    LLM_PROVIDER=groq            # groq | huggingface | mock
-    GROQ_API_KEY=gsk_...         # required when LLM_PROVIDER=groq
-    GROQ_MODEL=qwen/qwen3.8-27b
+    LLM_PROVIDER=gemini          # groq | gemini | huggingface | mock
+    GEMINI_API_KEY=...           # required when LLM_PROVIDER=gemini
+    GEMINI_MODEL=gemini-4-hydrogen
+    # Or choose groq and set GROQ_API_KEY / GROQ_MODEL.
     NEET_LLM_MODEL=Qwen/Qwen2.5-3B-Instruct
     NEET_TOP_K=6
 
@@ -40,12 +41,14 @@ DTypeName = Literal["auto", "float16", "bfloat16", "float32"]
 LLMBackend = Literal["hf", "mock"]
 
 #: Canonical provider names of the provider-based architecture.
-PROVIDERS: tuple[str, ...] = ("groq", "huggingface", "mock")
+PROVIDERS: tuple[str, ...] = ("groq", "gemini", "huggingface", "mock")
 
 #: ``LLM_PROVIDER`` / ``NEET_LLM_BACKEND`` spellings mapped onto a canonical
 #: provider.  ``hf`` (the legacy backend value) means ``huggingface``.
 _PROVIDER_ALIASES: dict[str, str] = {
     "groq": "groq",
+    "gemini": "gemini",
+    "google": "gemini",
     "huggingface": "huggingface",
     "hugging_face": "huggingface",
     "hf": "huggingface",
@@ -149,7 +152,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------- llm provider
     # Provider-based architecture.  ``LLM_PROVIDER`` (no ``NEET_`` prefix) is the
     # forward-looking switch; the concrete provider keys live beside it.
-    #: One of ``groq`` / ``huggingface`` / ``mock``.  ``None`` means "not set",
+    #: One of ``groq`` / ``gemini`` / ``huggingface`` / ``mock``.  ``None`` means "not set",
     #: so the legacy ``NEET_LLM_BACKEND`` decides (backward compatibility).
     llm_provider: str | None = Field(default=None, validation_alias="LLM_PROVIDER")
 
@@ -160,6 +163,17 @@ class Settings(BaseSettings):
     groq_temperature: float = Field(default=0.2, ge=0.0, le=2.0, validation_alias="GROQ_TEMPERATURE")
     groq_top_p: float = Field(default=0.9, gt=0.0, le=1.0, validation_alias="GROQ_TOP_P")
     groq_max_tokens: int = Field(default=2048, ge=64, le=8192, validation_alias="GROQ_MAX_TOKENS")
+
+    # --- Gemini (Google AI Studio) ---------------------------------------
+    gemini_api_key: str | None = Field(default=None, validation_alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-4-hydrogen", validation_alias="GEMINI_MODEL")
+    gemini_temperature: float = Field(
+        default=0.2, ge=0.0, le=2.0, validation_alias="GEMINI_TEMPERATURE"
+    )
+    gemini_top_p: float = Field(default=0.9, gt=0.0, le=1.0, validation_alias="GEMINI_TOP_P")
+    gemini_max_tokens: int = Field(
+        default=2048, ge=64, le=8192, validation_alias="GEMINI_MAX_TOKENS"
+    )
 
     # -------------------------------------------------------------- behaviour
     history_turns: int = Field(default=4, ge=0, le=20)
@@ -246,8 +260,8 @@ class Settings(BaseSettings):
 
         Priority (the whole point of the provider architecture):
 
-        1. ``LLM_PROVIDER`` when set (``groq`` / ``huggingface`` / ``mock``, with
-           ``hf`` accepted as a synonym for ``huggingface``);
+        1. ``LLM_PROVIDER`` when set (``groq`` / ``gemini`` / ``huggingface`` /
+           ``mock``, with ``hf`` accepted as a synonym for ``huggingface``);
         2. otherwise the legacy ``NEET_LLM_BACKEND`` (``hf`` -> ``huggingface``,
            ``mock`` -> ``mock``), so every pre-provider ``.env`` still resolves.
 
@@ -265,6 +279,8 @@ class Settings(BaseSettings):
         provider = self.resolved_llm_provider
         if provider == "groq":
             return self.groq_model
+        if provider == "gemini":
+            return self.gemini_model
         if provider == "mock":
             return "rule-based stub"
         return self.llm_model
@@ -273,6 +289,11 @@ class Settings(BaseSettings):
     def groq_configured(self) -> bool:
         """True when a non-empty ``GROQ_API_KEY`` is present."""
         return bool((self.groq_api_key or "").strip())
+
+    @property
+    def gemini_configured(self) -> bool:
+        """True when a non-empty ``GEMINI_API_KEY`` is present."""
+        return bool((self.gemini_api_key or "").strip())
 
     @property
     def index_metadata_path(self) -> Path:
@@ -299,16 +320,28 @@ class Settings(BaseSettings):
                 "console.groq.com. Alternatively use LLM_PROVIDER=huggingface "
                 "for a local model or LLM_PROVIDER=mock for offline testing."
             )
+        if provider == "gemini" and not self.gemini_configured:
+            raise ProviderConfigError(
+                "LLM_PROVIDER=gemini requires GEMINI_API_KEY. Create a key in "
+                "Google AI Studio and set it in your environment or .env file "
+                "(never commit .env)."
+            )
         # A real provider must have a model to talk to.  ``mock`` always reports
         # the fixed "rule-based stub", so only groq/huggingface can be empty.
         if provider != "mock" and not self.active_llm_model.strip():
-            variable = "GROQ_MODEL" if provider == "groq" else "NEET_LLM_MODEL"
+            variable = {
+                "groq": "GROQ_MODEL",
+                "gemini": "GEMINI_MODEL",
+                "huggingface": "NEET_LLM_MODEL",
+            }.get(provider, "NEET_LLM_MODEL")
             raise ProviderConfigError(
                 f"The '{provider}' provider has no model configured. Set "
                 f"{variable} to a model id (for example "
                 + (
                     "'qwen/qwen3.8-27b')."
                     if provider == "groq"
+                    else "'gemini-4-hydrogen')."
+                    if provider == "gemini"
                     else "'Qwen/Qwen2.5-7B-Instruct')."
                 )
             )
@@ -317,11 +350,14 @@ class Settings(BaseSettings):
         """Provider + model for ``--check``/the UI, with any secret masked."""
         provider = self.resolved_llm_provider
         info: dict[str, Any] = {"provider": provider, "model": self.active_llm_model}
-        if provider == "groq":
-            info["configured"] = self.groq_configured
-            info["api_key"] = mask_secret(self.groq_api_key)
-            if not self.groq_configured:
-                info["error"] = "GROQ_API_KEY is required when LLM_PROVIDER=groq"
+        if provider in {"groq", "gemini"}:
+            configured = self.groq_configured if provider == "groq" else self.gemini_configured
+            api_key = self.groq_api_key if provider == "groq" else self.gemini_api_key
+            variable = "GROQ_API_KEY" if provider == "groq" else "GEMINI_API_KEY"
+            info["configured"] = configured
+            info["api_key"] = mask_secret(api_key)
+            if not configured:
+                info["error"] = f"{variable} is required when LLM_PROVIDER={provider}"
         return info
 
     def ensure_directories(self) -> None:

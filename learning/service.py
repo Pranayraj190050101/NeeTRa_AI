@@ -41,7 +41,7 @@ from learning.progress import ProgressStore
 from learning.revision import RevisionService
 from prompts.loader import PromptLibrary
 from rag.vector_store import VectorStoreManager
-from utils.constants import AnswerMode, RevisionDeliverable, Subject, TestScope
+from utils.constants import AnswerMode, PracticeDifficulty, RevisionDeliverable, Subject, TestScope
 from utils.logging_utils import get_logger
 
 __all__ = [
@@ -69,32 +69,12 @@ QUICK_ACTIONS: tuple[dict[str, str], ...] = (
     },
     {
         "key": "practice_mcqs",
-        "label": "Practice MCQs",
-        "emoji": "\U0001f9e9",
+        "label": "PYQ-Based Practice",
+        "emoji": "\U0001f4dc",
         "tab": "practice",
         "selector": "scope",
         "value": TestScope.CHAPTER.value,
-        "hint": "Pick a chapter and take a short, grounded MCQ test.",
-        "seed": "",
-    },
-    {
-        "key": "quick_revision",
-        "label": "Quick Revision",
-        "emoji": "\u26a1",
-        "tab": "ask-genie",
-        "selector": "mode",
-        "value": AnswerMode.QUICK_REVISION.value,
-        "hint": "The same coach answer, compressed into a one-page revision sheet.",
-        "seed": "Give me a one-screen revision sheet for this chapter.",
-    },
-    {
-        "key": "mock_test",
-        "label": "Start Mock Test",
-        "emoji": "\U0001f3af",
-        "tab": "practice",
-        "selector": "scope",
-        "value": TestScope.SUBJECT.value,
-        "hint": "A full subject test mixed across every indexed chapter of that subject.",
+        "hint": "Choose a subject, chapter and difficulty for NEET-style practice.",
         "seed": "",
     },
 )
@@ -197,10 +177,7 @@ class GeniePlatform:
         catalog = self.catalog()
         index = self._index_summary()
         motivation = self.motivation(stats)
-        # Keep dashboard metadata aligned with the productized student flow.
-        modules = ["Ask Genie", "Practice", "Progress", "Revision Hub", "Dashboard"]
-        if self.settings.learn_enabled:
-            modules.append("Learn")
+        modules = ["Ask Genie", "Practice", "Dashboard"]
         return {
             "welcome": {
                 "name": self.settings.app_name,
@@ -290,9 +267,18 @@ class GeniePlatform:
         subject: str | None = None,
         target: str = "",
         count: int | None = None,
+        difficulty: PracticeDifficulty | str = PracticeDifficulty.MODERATE,
+        pyq_mode: bool = False,
     ) -> PracticeSet:
         """Practice tab: build one subject / chapter / topic test."""
-        return self.practice.generate(scope=scope, subject=subject, target=target, count=count)
+        return self.practice.generate(
+            scope=scope,
+            subject=subject,
+            target=target,
+            count=count,
+            difficulty=difficulty,
+            pyq_mode=pyq_mode,
+        )
 
     def submit_test(self, test: PracticeSet | str, answers: Any, *, duration_seconds: float = 0.0) -> GradedTest:
         """Practice tab: grade, persist and return the analysed result."""

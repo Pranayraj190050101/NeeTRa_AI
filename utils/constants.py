@@ -15,6 +15,7 @@ __all__ = [
     "Intent",
     "AnswerMode",
     "TestScope",
+    "PracticeDifficulty",
     "RevisionDeliverable",
     "MODE_ALIASES",
     "SUBJECT_KEYWORDS",
@@ -234,10 +235,10 @@ _MODE_EMOJI: dict[AnswerMode, str] = {
 
 _MODE_DESCRIPTIONS: dict[AnswerMode, str] = {
     AnswerMode.DETAILED: (
-        "Full coach-style answer: concept, NEET importance, key points, mistakes, revision notes."
+        "NCERT-first explanation with a NEET tip, common mistakes and quick revision notes."
     ),
     AnswerMode.QUICK_REVISION: (
-        "Same structure, compressed into a one-page revision sheet you can skim before the exam."
+        "The same NCERT-first answer, condensed into a short revision recap."
     ),
     AnswerMode.MCQ_PRACTICE: (
         "NEET-style single-correct MCQs from the retrieved chapters, with answer key and trap notes."
@@ -331,6 +332,31 @@ _SCOPE_DESCRIPTIONS: dict[TestScope, str] = {
     TestScope.CHAPTER: "A test built from a single chapter of your own textbook PDF.",
     TestScope.TOPIC: "A drill narrowed to one concept, formula or topic line.",
 }
+
+
+class PracticeDifficulty(str, Enum):
+    """Difficulty requested for a generated practice set."""
+
+    EASY = "easy"
+    MODERATE = "moderate"
+    CHALLENGING = "challenging"
+
+    @classmethod
+    def coerce(cls, value: object) -> "PracticeDifficulty":
+        if isinstance(value, cls):
+            return value
+        text = str(value or "").strip().lower()
+        aliases = {"medium": cls.MODERATE, "hard": cls.CHALLENGING}
+        if text in aliases:
+            return aliases[text]
+        try:
+            return cls(text)
+        except ValueError as exc:
+            raise ValueError(f"Unsupported practice difficulty: {value!r}") from exc
+
+    @property
+    def label(self) -> str:
+        return self.value.capitalize()
 
 
 #: The four revision deliverables of the Revision Hub.  Each one promises a

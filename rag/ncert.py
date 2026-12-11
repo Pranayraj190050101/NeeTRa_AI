@@ -22,7 +22,10 @@ LangChain, so it is cheap to unit-test and safe to call from
 ``scripts/offline_check.py``.  No OCR - the chapter title is read from the PDF's
 existing text layer (already extracted by the loader and passed in as strings).
 
-Two independent signals are combined, content first, filename second:
+The NCERT filename code is the stable source of subject/class/chapter number.
+For chapters with known catalogue titles, that code maps directly to the
+canonical chapter title. Page text supplies a title when the catalogue has no
+entry:
 
 * **filename code** - NCERT's own e-book scheme (``kebo101`` = Class **11**
   **B**i**o**logy chapter **01**; ``cebo201`` = Class 12).  Gives subject, class
@@ -55,15 +58,15 @@ SOURCE_NAME = "NCERT"
 
 # --- filename code grammar -------------------------------------------------
 # NCERT e-book codes look like:  [class][medium][subject][NNN]
-#   class  : k = Class XI, c = Class XII
+#   class  : k = Class XI, c/l = Class XII
 #   medium : e = English, h = Hindi (we keep it but do not branch on it)
 #   subject: ph = Physics, ch = Chemistry, bo = Biology
 #   NNN    : leading digit(s) = volume/part, last two digits = chapter number
 _CODE_RE = re.compile(
-    r"^(?P<class>[kc])(?P<medium>[eh])(?P<subject>ph|ch|bo|bi|zo)(?P<number>\d{3,4})$",
+    r"^(?P<class>[kcl])(?P<medium>[eh])(?P<subject>ph|ch|bo|bi|zo)(?P<number>\d{3,4})$",
     re.IGNORECASE,
 )
-_CLASS_LETTER: dict[str, str] = {"k": "11", "c": "12"}
+_CLASS_LETTER: dict[str, str] = {"k": "11", "c": "12", "l": "12"}
 _SUBJECT_CODE: dict[str, Subject] = {
     "ph": Subject.PHYSICS,
     "ch": Subject.CHEMISTRY,
@@ -91,7 +94,7 @@ _CHAPTER_LINE_RE = re.compile(r"^\s*chapter[\s_-]*(\d{1,3})\s*:?\s*$", re.IGNORE
 _CAPS_HEADING_RE = re.compile(r"^\s*([A-Z][A-Z ,&\-()/]{6,80}[A-Z])\s*$")
 
 # --- fallback catalogue ----------------------------------------------------
-#: Rationalised NCERT Biology titles, indexed by chapter number (0 unused).
+#: NCERT Biology titles, indexed by chapter number (0 unused).
 _BIOLOGY_TITLES: dict[str, list[str]] = {
     "11": [
         "",
@@ -105,6 +108,15 @@ _BIOLOGY_TITLES: dict[str, list[str]] = {
         "Cell: The Unit of Life",
         "Biomolecules",
         "Cell Cycle and Cell Division",
+        "Transport in Plants",
+        "Mineral Nutrition",
+        "Photosynthesis in Higher Plants",
+        "Respiration in Plants",
+        "Plant Growth and Development",
+        "Digestion and Absorption",
+        "Breathing and Exchange of Gases",
+        "Body Fluids and Circulation",
+        "Excretory Products and their Elimination",
     ],
     "12": [
         "",
@@ -244,10 +256,15 @@ def extract_chapter_title(page_texts: Sequence[str], *, subject: Subject, klass:
                           chapter_number: int | None) -> str | None:
     """Find the human chapter title in a PDF's first pages (text only).
 
-    Tries, in order: an inline ``Chapter N: Title``, a ``Chapter N`` line
-    followed by a title line, then a lone ALL-CAPS heading.  Returns ``None``
-    when nothing convincing is present so the caller can use the code map.
+    A known NCERT code-map title takes precedence over page headings, which may
+    contain subsection labels. Otherwise this checks an inline ``Chapter N:
+    Title``, a ``Chapter N`` line followed by a title line, and a lone ALL-CAPS
+    heading.
     """
+    catalogue_title = _catalogue_title(subject, klass, chapter_number)
+    if catalogue_title:
+        return catalogue_title
+
     window = "\n".join(page_texts[:3])
     if not window.strip():
         return None
@@ -275,7 +292,7 @@ def extract_chapter_title(page_texts: Sequence[str], *, subject: Subject, klass:
             if title:
                 return title
 
-    return _catalogue_title(subject, klass, chapter_number)
+    return None
 
 
 def _clean_title(raw: str) -> str | None:

@@ -1,17 +1,15 @@
 ANSWER MODE: DETAILED EXPLANATION
 
-Return exactly these five sections in this order, each as a level-3 markdown heading with the emoji shown:
+Return exactly these four sections in this order, each as a level-3 markdown heading with the emoji shown:
 
 ### 📘 Concept Explanation
-### 🎯 NEET Importance
-### 🧠 Key Points To Remember
+### 🎯 NEET Tip
 ### ⚠ Common Student Mistakes
 ### ✅ Quick Revision Notes
 
 Give each section a distinct purpose; do not copy the same fact or formula into multiple sections.
 - Concept Explanation: answer directly, then explain the key mechanism, cause or sequence in connected prose. Use a short list only if it makes the idea clearer. Include a formula only when it helps answer the question.
-- NEET Importance: one or two topic-specific skills or distinctions worth practising. Do not claim how often, in which year, or for how many marks it appears.
-- Key Points To Remember: three or four compact facts that add to, rather than repeat, the explanation.
+- NEET Tip: give one concrete exam-solving cue based on the topic's NCERT wording, condition, unit, exception or common distractor. Never invent frequency, year or marks claims.
 - Common Student Mistakes: up to two specific misconceptions or conditions that students confuse.
 - Quick Revision Notes: up to three short recall cues, not copied sentences; do not repeat a formula already shown.
 - Cite only relevant supplied reference blocks. When no relevant passage is available, answer directly from standard NEET knowledge without a stock disclaimer.

@@ -127,6 +127,22 @@ def test_mode_reaches_the_state_and_the_final_result(
     assert NODE_DEFERRED not in result.timings
 
 
+def test_groq_input_token_rate_limit_gets_actionable_message(
+    settings: Settings, prompts: PromptLibrary, vector_store: VectorStoreManager
+) -> None:
+    graph = _graph(settings, prompts, vector_store)
+
+    update = graph._error_update(
+        {"mode": AnswerMode.DETAILED.value},
+        "answer",
+        "Groq generation failed: rate_limit_exceeded; input tokens per minute limit 7000",
+    )
+
+    assert "Groq's current input-token limit" in update["answer"]
+    assert "Wait about a minute" in update["answer"]
+    assert "7000" not in update["answer"]
+
+
 def test_every_mode_delivers_its_own_section_contract(
     settings: Settings, prompts: PromptLibrary, vector_store: VectorStoreManager
 ) -> None:
@@ -197,8 +213,7 @@ def test_answer_postprocess_keeps_only_citations_from_supplied_blocks(
     raw = (
         "### Concept Explanation\n\nClaim [1]. Unrelated claim [2]. Unsupported claim [8]. "
         r"Formula: K_{max}=h\nu-\phiK_{max}=h\nu-\phi." "\n\n"
-        "### NEET Importance\n\nA testable point.\n\n"
-        "### Key Points\n\n- Point.\n\n"
+        "### NEET Tip\n\nA testable point.\n\n"
         "### Common Mistakes\n\n- Mistake.\n\n"
         "### Quick Revision\n\n- Recall."
     )
@@ -248,12 +263,8 @@ The photoelectric effect is the emission of electrons when light of sufficient f
 Photon energy is E=hfE=hf, where hh is Planck's constant and ff is frequency.
 The maximum kinetic energy is K\_{$max} = hf - \\phi_0$.
 
-### 🎯 NEET Importance
-NEET frequently tests KmaxKmax and the stopping potential eV0=Kmax.
-
-### 🧠 Key Points To Remember
-- KmaxKmax = hf - ϕ0ϕ0.
-- f0=ϕ0hf0=hϕ0.
+### 🎯 NEET Tip
+Check the threshold frequency before reasoning about emission.
 
 ### ⚠ Common Student Mistakes
 - Increasing intensity below threshold frequency causes emission.

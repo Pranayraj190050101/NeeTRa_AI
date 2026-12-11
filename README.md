@@ -5,10 +5,10 @@
 
 A **NEET preparation assistant** built on an agentic RAG core. Its primary module is the coach chat:
 Genie answers a student's doubt from *their own* NCERT textbooks, cites chapter and page numbers,
-teaches like a NEET faculty member and always replies in a fixed, revisable section format - streamed
-token by token into a Gradio UI. Around the chat sit a Practice engine, a Progress tracker, a Revision
-Hub and a Dashboard; the optional **Learn** library (chapter study pages) ships behind the
-`NEETRA_ENABLE_LEARN` feature flag. Everything is preserved and stays one environment variable away.
+teaches like a NEET faculty member and streams a fixed, revisable answer format into a Gradio UI.
+The focused student interface contains three tabs: **Ask Genie**, **PYQ-Based Practice**, and a
+simple **Dashboard**. Other service code remains in the repository but is hidden from the main
+interface to keep the two core journeys clear.
 
 The app and retrieval index run locally. The default offline mock provider returns placeholders;
 configure Hugging Face for local model answers or Groq for hosted answers. A hosted provider receives
@@ -40,24 +40,19 @@ retrieval + answer path, so nothing had to be removed or rewritten to add them.
 
 ---
 
-## The assistant: Ask Genie first
+## The assistant: Ask Genie and PYQ-Based Practice
 
-`python app.py` opens the student modules in this order:
+`python app.py` opens the three focused student tabs:
 
 | Tab | What a student does | Service layer | UI module |
 | --- | --- | --- | --- |
-| **Ask Genie** | the primary module - the coach chat: type any doubt and get a grounded answer with citations, same widgets, same four answer modes, same streaming | `agents/tutor.py` | `app.py::build_ask_genie_tab` |
-| **Practice** | takes a Subject, Chapter or Topic test, answers the MCQs, submits, and gets Score / Accuracy / Weak Topics with the correct answer and explanation for every question | `learning/practice.py` + `learning.assessment.py` | `ui/practice.py` |
-| **Progress** | reviews tests attempted, scores, accuracy, per-subject and per-chapter performance, ranked weak areas and a two-week daily series | `learning/progress.py` | `ui/progress.py` |
-| **Revision Hub** | generates Flash Notes, a Formula Sheet, High-Yield Points or Last-Minute Revision Notes for any chapter, plus a *Revise my weak areas* pass | `learning/revision.py` | `ui/revision.py` |
-| **Dashboard** | compact product landing page with five shortcuts (Ask a Doubt, Practice Tests, Revision Planner, Mock Tests, Progress Dashboard) plus questions answered, practice attempts, accuracy and weak topics | `learning/service.py` (`dashboard()`) | `ui/dashboard.py` |
-| **Learn** *(optional; off by default)* | picks subject -> chapter and gets the four-section study page (📘 Chapter Summary / 🎯 High-Yield Concepts / 📝 Important NEET Points / ⚡ Quick Revision Notes) built from retrieved pages - shown only when `NEETRA_ENABLE_LEARN=true` | `learning/learn.py` + `learning/catalog.py` | `ui/learn.py` |
+| **Ask Genie** | Ask a doubt, prioritize retrieved NCERT material, and get a streamed answer with a concept, NEET tip, common mistakes and quick revision | `agents/tutor.py` | `app.py::build_ask_genie_tab` |
+| **Practice** | Choose subject, chapter and difficulty; optionally generate new PYQ-style questions; submit for NEET marking and explanations | `learning/practice.py` + `learning.assessment.py` | `ui/practice.py` |
+| **Dashboard** | See questions asked, practice attempts, accuracy and weak topics; jump to either core journey | `learning.service.GeniePlatform.dashboard()` | `ui/dashboard.py` |
 
-Every generated page, test and revision sheet goes through the **same** retrieval pipeline as the chat:
-`GeniePlatform` calls the tutor's graph, so content always comes from the indexed NCERT pages with
-citations. Nothing is hardcoded - an empty index produces an honest *"no chapters indexed yet"* notice
-instead of invented material. Set `NEET_PLATFORM_ENABLED=false` to serve the original single-chat layout
-and `NEETRA_ENABLE_LEARN=true` to opt into the optional Learn tab (its code and tests stay in the repo).
+Practice questions are newly generated from the selected chapter and indexed material. PYQ-style mode
+imitates NEET framing; it does not claim that generated questions are verbatim official past questions.
+When no relevant index is available, the app surfaces that limitation instead of claiming textbook grounding.
 
 ---
 
@@ -71,12 +66,11 @@ explanation, uses NEET exam vocabulary (statement-based, assertion-reason, match
 negative marking) and gives the exam shortcut. It never invents a page number, paper, year or statistic.
 
 **2. Standard answer format** (`utils/answer_format.py`) - every explanation reply is delivered in the
-same five sections so a student can revise straight from the chat history:
+same four sections so a student can revise straight from the chat history:
 
 ```text
 📘 Concept Explanation
-🎯 NEET Importance
-🧠 Key Points To Remember
+🎯 NEET Tip
 ⚠ Common Student Mistakes
 ✅ Quick Revision Notes
 ```
@@ -87,19 +81,15 @@ relabelled to the canonical emoji titles, and a section the model skipped is app
 retrieved NCERT passages when they exist, otherwise from conservative coach guidance. The repair is
 reported as a note under the answer (`Coach format applied: ...`), never silently.
 
-**3. Answer modes** (`utils/constants.AnswerMode`, chosen in the Gradio sidebar):
+**3. Answer styles** (`utils/constants.AnswerMode`, chosen in the Gradio sidebar):
 
 | Mode | Key | Sections produced | Tuning |
 | --- | --- | --- | --- |
-| 📘 Detailed Explanation | `detailed` | the five standard sections | ~300 words, top-k as configured |
-| ⚡ Quick Revision | `quick_revision` | the same five sections, compressed | 0.5x length, 0.8x passages, ~90-second skim |
-| 🧩 MCQ Practice | `mcq_practice` | 🧩 Practice MCQs / 🔑 Answer Key With Explanation / ⚠ Traps Tested In NEET / ✅ Quick Revision Notes | `NEET_MCQ_COUNT` questions, 1.4x passages |
-| 📜 PYQ Focus | `pyq_focus` | 📜 How NEET Asks This + the standard sections | 1.2x passages, no invented years or marks |
+| 📘 Detailed Explanation | `detailed` | the four requested sections | ~250-300 words, top-k as configured |
+| ⚡ Quick Revision | `quick_revision` | the same four sections, compressed | ~100-130 words |
 
-Modes are a **presentation** axis; the router's intents are a **request** axis. The two meet in one
-rule inside `agents/graph.py::_after_router`: a mode that can serve the detected intent keeps the turn
-in the implemented pipeline (`MCQ Practice` + `mcq` intent -> retrieval -> answer), otherwise the
-polite *deferred* node answers with the roadmap and points at the mode that would help.
+The practice test controls keep generated question difficulty and PYQ-style framing separate from
+Ask Genie's answer style.
 
 ---
 
@@ -302,21 +292,18 @@ machine that only runs the offline demo.
 First question triggers the model download (~15 GB for the 7B checkpoint) and prints progress in the
 terminal; the UI stays responsive and shows a status line such as *"Loading Qwen/Qwen2.5-7B-Instruct"*.
 
-The sidebar carries the coach controls: pick the **Answer mode** (📘 Detailed Explanation /
-⚡ Quick Revision / 🧩 MCQ Practice / 📜 PYQ Focus), pin the subject, change the number of
-retrieved passages and toggle token streaming. Below the controls you get a live one-liner about the
-sections the chosen mode will produce. Every answer exposes its sources with file name, page number and
-similarity score, and the **Coach** tab documents the persona, the format contract and all four modes.
+The sidebar carries only student-facing controls: choose a subject and either **Detailed Explanation**
+or **Quick Revision**. Answers stream into the chat and include relevant textbook citations when the
+index contains matching material.
 
 The answer mode is remembered per question, not per session: switch it whenever you want a revision
 sheet instead of a lecture, and the same retrieved pages are reused.
 
-With the platform on, the app opens on **Ask Genie**. A student can do the main study loop without
-leaving the app: **Ask Genie** about a topic -> **Practice** a test on it -> read the **Progress**
-scorecards -> use the **Revision Hub** for topics that lost marks. The Dashboard's quick actions jump
-straight into those tabs, and *Revise my weak areas* pulls the
-weak list from the progress store. Nothing blocks start-up: the index, the LLM and the chapter catalog
-are all resolved on first use, so the tabs render before a single model file is loaded.
+The focused interface contains **Ask Genie**, **Practice**, and **Dashboard**. Practice takes a subject,
+chapter, difficulty and PYQ-style setting; its generated questions are not represented as official
+past-paper questions. The Dashboard tracks questions asked, practice attempts, accuracy and weak
+topics. Nothing blocks start-up: the index, the LLM and the chapter catalog are resolved on first use,
+so the interface renders before a model is loaded.
 
 ---
 
@@ -327,7 +314,9 @@ All settings live in `config.py` and can be overridden by environment variables 
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `LLM_PROVIDER` | unset; resolves to `mock` by default | `groq`, `huggingface` or `mock`; takes precedence over the legacy backend |
+| `LLM_PROVIDER` | unset; resolves to `mock` by default | `groq`, `gemini`, `huggingface` or `mock`; takes precedence over the legacy backend |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | unset / `gemini-4-hydrogen` | Gemini API credentials and model; free-tier availability and quotas vary by model |
+| `GROQ_API_KEY` / `GROQ_MODEL` | unset / `qwen/qwen3.8-27b` | Groq API credentials and model |
 | `NEET_LLM_BACKEND` | `mock` | legacy provider setting: `hf` (local Transformers model) or `mock` (offline stub) |
 | `NEET_LLM_MODEL` | `Qwen/Qwen2.5-7B-Instruct` | any HuggingFace chat model |
 | `NEET_LLM_DEVICE` | `auto` | `auto` / `cpu` / `cuda` / `mps` |
@@ -400,11 +389,9 @@ method the UI uses - `stats()`, `subject_performance()`, `chapter_performance()`
 `daily_series()`, `tests()` - is a store method, not a Gradio concern, so replacing the JSON file with
 SQLite or Postgres later means swapping one class and keeping the same call signatures.
 
-**Input channels.** Typed chat and photo-question text extraction are active; voice input, study plans and
-weakness analysis remain planned. Ask Genie accepts an uploaded photo, extracts text locally with
-`rapidocr-onnxruntime`, and places it in the editable question box. The student reviews or corrects the
-text before sending it through the same router -> retrieval -> answer graph as typed questions. OCR runs
-on the local machine; handwriting, equations and diagrams may need manual correction.
+**Input channels.** The focused Ask Genie interface accepts typed doubts. Photo OCR and other capability
+integrations remain in the codebase but are not exposed in the student interface; they are outside the
+current product focus.
 
 ---
 
@@ -482,7 +469,7 @@ To add voice input, implement `VoiceTranscriber`, register it with
 | Answers ignore your books | Check `python app.py --check`; the index may be empty or the subject filter too narrow (`NEET_SCORE_THRESHOLD=0.05`) |
 | Model download is slow/blocked | Set `HF_ENDPOINT` to a mirror, or pre-download with `huggingface-cli download` |
 | `Prompt file missing` at startup | Run from the project folder so `prompts/` is found, or set `NEET_PROMPT_DIR` |
-| Learn / Revision Hub says no chapters are listed | The catalog is read from the index sidecar - run `python -m rag.ingest --rebuild`, then press **Refresh chapters** in the Learn tab |
+| Practice has no chapter suggestions | The chapter list comes from the index sidecar - run `python -m rag.ingest --rebuild`, or type a chapter name directly |
 | Practice shows fewer questions than configured | `NEET_TEST_QUESTION_COUNT` is a target: the parser keeps only questions it could read with four options, and the status line says how many arrived |
 | Progress looks empty after a reset | History is per profile in `progress/<profile>.json`; check `NEET_PROGRESS_DIR` and the profile name before assuming the data is lost |
 

@@ -6,9 +6,9 @@ Run::
     python app.py --check              # run startup diagnostics and exit
     python app.py --ingest             # build the NCERT study library
 
-The student interface focuses on Ask Genie, Practice, Progress, Revision Hub
-and Dashboard. Learn remains opt-in for compatibility. Startup verifies the
-answer provider and textbook search before presenting the Ask Genie status.
+The student interface focuses on Ask Genie, PYQ-Based Practice and Dashboard.
+Startup verifies the answer provider and textbook search before presenting the
+Ask Genie status.
 """
 
 from __future__ import annotations
@@ -40,10 +40,7 @@ from utils.logging_utils import get_logger, setup_logging  # noqa: E402
 from utils.text_utils import format_seconds  # noqa: E402
 from ui import components as genie_ui  # noqa: E402
 from ui import dashboard as dashboard_ui  # noqa: E402
-from ui import learn as learn_ui  # noqa: E402
 from ui import practice as practice_ui  # noqa: E402
-from ui import progress as progress_ui  # noqa: E402
-from ui import revision as revision_ui  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -107,10 +104,11 @@ def settings_panel(settings: Settings, tutor: NEETTutor) -> str:
     contract = "enforced" if settings.enforce_answer_format else "as written by the model"
     provider = settings.llm_provider_diagnostic()
     provider_line = f"- Provider: `{provider['provider']}`"
-    if provider["provider"] == "groq":
+    if provider["provider"] in {"groq", "gemini"}:
         provider_line += f" - API key `{provider['api_key']}`"
         if not provider.get("configured", True):
-            provider_line += " ⚠ GROQ_API_KEY missing"
+            variable = "GEMINI_API_KEY" if provider["provider"] == "gemini" else "GROQ_API_KEY"
+            provider_line += f" ⚠ {variable} missing"
     return (
         "**Engine**\n\n"
         f"{provider_line}\n"
@@ -405,7 +403,6 @@ def build_ask_genie_tab(
     settings: Settings,
     tutor: NEETTutor,
     responder: Any,
-    platform: Any,
 ) -> dict[str, Any]:
     """A calm chat workspace with only student-relevant controls."""
     readiness = tutor.startup_status()
@@ -413,8 +410,8 @@ def build_ask_genie_tab(
 
     gr.Markdown(
         "## 🤖 Ask Genie\n"
-        "Ask a concept, numerical, MCQ or revision question. Genie explains it in a "
-        "NEET-focused way."
+        "Ask a NEET Physics, Chemistry or Biology doubt. Genie prioritises NCERT and "
+        "answers with a concept, exam tip, common mistakes and quick revision."
     )
     with gr.Row():
         with gr.Column(scale=3, elem_classes=["genie-chat-card"]):
@@ -436,19 +433,6 @@ def build_ask_genie_tab(
                 max_lines=5,
                 interactive=ready,
             )
-            with gr.Accordion("📷 Ask with a photo", open=False):
-                photo_box = gr.Image(
-                    type="filepath",
-                    sources=["upload"],
-                    label="Upload your question photo",
-                    show_download_button=False,
-                    height=240,
-                )
-                gr.Markdown(
-                    "Choose a clear, upright photo of your question. Review the extracted text for "
-                    "handwriting, equations, or diagram details before sending."
-                )
-                read_photo_btn = gr.Button("Read uploaded photo", size="sm")
             with gr.Row():
                 send_btn = gr.Button(
                     "Send to Genie", variant="primary", scale=3, interactive=ready
@@ -463,14 +447,6 @@ def build_ask_genie_tab(
                 for label, prompt in (
                     ("Explain Cell Cycle", "Explain the Cell Cycle and its key checkpoints."),
                     ("Explain Photoelectric Effect", "Explain the photoelectric effect for NEET."),
-                    (
-                        "10 MCQs: Thermodynamics",
-                        "Generate 10 MCQs from Thermodynamics.",
-                    ),
-                    (
-                        "Revise Molecular Basis of Inheritance",
-                        "Give me quick revision notes for Molecular Basis of Inheritance.",
-                    ),
                 ):
                     suggestion = gr.Button(
                         label,
@@ -484,7 +460,6 @@ def build_ask_genie_tab(
                         queue=False,
                     )
         with gr.Column(scale=1, elem_classes=["genie-side-card"]):
-            gr.Markdown(dashboard_ui.student_profile_md(platform.progress))
             subject_box = gr.Dropdown(
                 choices=[
                     ("✨ Detect automatically", "auto"),
@@ -496,18 +471,24 @@ def build_ask_genie_tab(
                 value="auto",
                 label="Subject",
             )
+            answer_modes = (AnswerMode.DETAILED, AnswerMode.QUICK_REVISION)
+            default_mode = (
+                settings.answer_mode
+                if settings.answer_mode in answer_modes
+                else AnswerMode.DETAILED
+            )
             mode_box = gr.Radio(
-                choices=AnswerMode.ui_choices(),
-                value=settings.answer_mode.value,
-                label="How should Genie answer?",
+                choices=[(mode.label, mode.value) for mode in answer_modes],
+                value=default_mode.value,
+                label="Answer style",
             )
             mode_md = gr.Markdown(
-                _mode_help(settings.answer_mode), elem_id="neet-mode-help"
+                _mode_help(default_mode), elem_id="neet-mode-help"
             )
             reconnect_btn = gr.Button("Try reconnecting", size="sm")
 
     mode_box.change(
-        lambda choice: _mode_help(AnswerMode.coerce(choice, default=settings.answer_mode)),
+        lambda choice: _mode_help(AnswerMode.coerce(choice, default=default_mode)),
         inputs=[mode_box],
         outputs=[mode_md],
         queue=False,
@@ -518,40 +499,6 @@ def build_ask_genie_tab(
         inputs=[message_box, chatbot, subject_box, mode_box],
         outputs=[chatbot, status_box],
     ).then(lambda: "", outputs=[message_box], queue=False)
-
-    def read_photo(image_path: str | None, subject: str) -> tuple[str, str]:
-        if not image_path:
-            return "", _status_line("Upload a photo first.")
-
-        path = Path(image_path)
-        if not path.is_file():
-            return "", _status_line("That photo is no longer available. Upload it again.")
-        if path.stat().st_size > 20 * 1024 * 1024:
-            return "", _status_line("This photo is too large. Choose an image under 20 MB.")
-
-        try:
-            question = platform.extract_photo_question(
-                path.read_bytes(),
-                subject=None if subject in (None, "", "auto", "general") else subject,
-            )
-        except Exception:
-            logger.exception("Could not read text from uploaded doubt photo")
-            return "", _status_line(
-                "We couldn't read this photo. Try a clearer image or type your question."
-            )
-        if not question.strip():
-            return "", _status_line(
-                "No readable question text was found. Try a clearer photo or type your question."
-            )
-        return question, _status_line(
-            "Text is ready. Review or edit your question above, then send it to Genie."
-        )
-
-    read_photo_btn.click(
-        read_photo,
-        inputs=[photo_box, subject_box],
-        outputs=[message_box, status_box],
-    )
 
     message_box.submit(
         responder,
@@ -620,35 +567,12 @@ def build_app(settings: Settings, tutor: NEETTutor | None = None) -> "gr.Blocks"
         with gr.Tabs(selected="ask-genie") as tabs:
             nav.attach(tabs)
             with nav.tab("🤖 Ask Genie", "ask-genie"):
-                genie_refs = build_ask_genie_tab(gr, settings, tutor, responder, platform)
+                build_ask_genie_tab(gr, settings, tutor, responder)
             with nav.tab("🎯 Practice", "practice"):
-                practice_refs = practice_ui.build(gr, platform, settings, nav)
-            with nav.tab("📈 Progress", "progress"):
-                progress_ui.build(gr, platform, settings, nav)
-            with nav.tab("📝 Revision Hub", "revision"):
-                revision_refs = revision_ui.build(gr, platform, settings, nav, autowire=False)
+                practice_ui.build(gr, platform, settings)
             with nav.tab("🏠 Dashboard", "dashboard"):
-                dashboard_refs = dashboard_ui.build(gr, platform, settings, nav)
-            if settings.learn_enabled:
-                with nav.tab("📚 Learn", "learn"):
-                    learn_refs = learn_ui.build(gr, platform, settings, nav, autowire=False)
-
-        if settings.learn_enabled:
-            learn_ui.wire(
-                gr,
-                platform,
-                learn_refs,
-                nav=nav,
-                targets={"ask_message": genie_refs["message"], "ask_mode": genie_refs["mode"]},
-            )
-
-        shared_targets = {
-            "ask_mode": genie_refs["mode"],
-            "ask_message": genie_refs["message"],
-            "practice_scope": practice_refs["scope"],
-        }
-        revision_ui.wire(gr, platform, revision_refs, nav=nav, targets=shared_targets)
-        dashboard_ui.wire(gr, platform, shared_targets, nav, dashboard_refs)
+                dashboard_refs = dashboard_ui.build(gr, platform, nav)
+        dashboard_ui.wire(platform, nav, dashboard_refs)
 
     demo.queue(default_concurrency_limit=1)
     return demo
@@ -659,7 +583,7 @@ def build_app(settings: Settings, tutor: NEETTutor | None = None) -> "gr.Blocks"
 # ---------------------------------------------------------------------------
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run NEETra AI - Ask Genie, Practice, Progress, Revision Hub and Dashboard."
+        description="Run NEETra AI - Ask Genie, PYQ-Based Practice and Dashboard."
     )
     parser.add_argument("--host", default=None, help="Bind address (default: NEET_GRADIO_SERVER_NAME).")
     parser.add_argument("--port", type=int, default=None, help="Port (default: NEET_GRADIO_SERVER_PORT).")
@@ -694,8 +618,13 @@ REQUIRED_MODULES: tuple[str, ...] = (
 HF_MODULES: tuple[str, ...] = ("transformers", "sentence_transformers", "torch")
 # Only needed when Groq is the active provider (LLM_PROVIDER=groq).
 GROQ_MODULES: tuple[str, ...] = ("groq",)
+# Only needed when Gemini is the active provider (LLM_PROVIDER=gemini).
+GEMINI_MODULES: tuple[str, ...] = ("google.genai",)
 # Module name -> distribution name (everything else matches after normalisation).
-DISTRIBUTION_NAMES: dict[str, str] = {"faiss": "faiss-cpu"}
+DISTRIBUTION_NAMES: dict[str, str] = {
+    "faiss": "faiss-cpu",
+    "google.genai": "google-genai",
+}
 
 
 def _module_version(module: str) -> str:
@@ -715,8 +644,8 @@ def _module_version(module: str) -> str:
 def _dependency_report(settings: Settings | None = None) -> dict[str, str]:
     """Import-time versions of the heavy dependencies (for --check only).
 
-    The provider decides which optional stack is required: a Groq setup needs
-    the ``groq`` SDK but not ``torch``/``transformers``; ``mock`` needs neither.
+    The provider decides which optional stack is required: hosted providers need
+    their SDK, while a local HuggingFace model needs ``torch``/``transformers``.
     """
     modules = list(REQUIRED_MODULES)
     provider = settings.resolved_llm_provider if settings is not None else "huggingface"
@@ -724,6 +653,8 @@ def _dependency_report(settings: Settings | None = None) -> dict[str, str]:
         modules += list(HF_MODULES)
     elif provider == "groq":
         modules += list(GROQ_MODULES)
+    elif provider == "gemini":
+        modules += list(GEMINI_MODULES)
     return {module: _module_version(module) for module in modules}
 
 

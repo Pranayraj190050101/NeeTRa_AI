@@ -10,13 +10,13 @@ pattern across Gradio 4 and 5).
 from __future__ import annotations
 
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 from learning.assessment import GradedTest, MCQuestion
 from learning.practice import MAX_TEST_QUESTIONS, PracticeSet
 from learning.service import GeniePlatform
 from ui.components import esc, hide_source_markers, notices_md, refresh, subject_choices, table
-from utils.constants import TestScope
+from utils.constants import PracticeDifficulty, TestScope
 from utils.text_utils import truncate
 
 __all__ = [
@@ -43,20 +43,18 @@ def question_label(question: MCQuestion) -> str:
 
 
 def practice_intro_md(platform: GeniePlatform, settings: Any) -> str:
-    """How the module works, with the live marking scheme and chapter counts."""
+    """Concise guidance for chapter-focused, PYQ-style practice."""
     catalog = platform.catalog()
-    scope_rows = [(scope.emoji + " " + scope.label, scope.description) for scope in TestScope]
     return "\n".join(
         [
-            "### \U0001f9e9 Practice - test yourself and learn from every mistake",
+            "### PYQ-Based Practice",
             "",
-            table(("Test type", "What it does"), scope_rows),
-            "",
-            f"- Questions per test: 2-{MAX_TEST_QUESTIONS} (default {settings.test_question_count})",
-            f"- Marking: +{settings.marks_correct:g} correct, {settings.marks_incorrect:g} wrong "
-            "(negative marking is on, exactly as in NEET)",
-            f"- Chapters available: {len(catalog.chapters)} across your study library",
-            "- Every submitted test updates your Dashboard, weak areas and study streak",
+            "Choose a subject and chapter, set a difficulty, and optionally practise "
+            "new questions in PYQ style. Generated questions imitate NEET framing; "
+            "they are not verbatim official past-paper questions.",
+            f"- {len(catalog.chapters)} indexed chapter(s) available · "
+            f"{settings.test_question_count} questions per test · "
+            f"+{settings.marks_correct:g}/{settings.marks_incorrect:g} marking",
         ]
     )
 
@@ -108,13 +106,23 @@ def collect_answers(values: Sequence[Any]) -> list[int | None]:
     return answers
 
 
-def generate(platform: GeniePlatform, *, scope: str, subject: str, target: str, count: float) -> PracticeSet:
+def generate(
+    platform: GeniePlatform,
+    *,
+    subject: str,
+    target: str,
+    count: float,
+    difficulty: str,
+    pyq_mode: bool,
+) -> PracticeSet:
     """Ask the Practice service for one test."""
     return platform.generate_test(
-        scope=TestScope.coerce(scope),
+        scope=TestScope.CHAPTER,
         subject=None if subject in (None, "", "auto", "general") else subject,
         target=esc(target),
         count=int(count),
+        difficulty=PracticeDifficulty.coerce(difficulty),
+        pyq_mode=pyq_mode,
     )
 
 
@@ -133,32 +141,34 @@ def build(
     gr: Any,
     platform: GeniePlatform,
     settings: Any,
-    nav: Any | None = None,
-    *,
-    targets: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create the Practice tab and wire it to :class:`PracticeService`."""
     catalog = platform.catalog()
     intro_md = gr.Markdown(practice_intro_md(platform, settings))
 
     with gr.Row():
-        scope_box = gr.Radio(
-            choices=TestScope.ui_choices(),
-            value=TestScope.CHAPTER.value,
-            label="Test type",
-            info="Subject mixes the whole subject; chapter tests one PDF; topic drills a concept.",
-        )
         subject_box = gr.Dropdown(
-            choices=subject_choices(catalog),
+            choices=subject_choices(catalog, include_general=False),
             value=(catalog.subjects[0] if catalog.subjects else "physics"),
             label="Subject",
         )
         target_box = gr.Dropdown(
-            choices=_target_choices(catalog, TestScope.CHAPTER.value, subject_box.value),
+            choices=_target_choices(catalog, subject_box.value),
             value=None,
             allow_custom_value=True,
-            label="Chapter / topic",
-            info="Choose a chapter or type any topic you want to practice.",
+            label="Chapter",
+            info="Choose an indexed chapter or type a chapter name.",
+        )
+    with gr.Row():
+        difficulty_box = gr.Dropdown(
+            choices=[(difficulty.label, difficulty.value) for difficulty in PracticeDifficulty],
+            value=PracticeDifficulty.MODERATE.value,
+            label="Difficulty",
+        )
+        pyq_mode_box = gr.Checkbox(
+            value=True,
+            label="PYQ-style mode",
+            info="New questions model NEET past-paper framing; they are not official PYQs.",
         )
         count_box = gr.Slider(
             minimum=2,
@@ -169,9 +179,10 @@ def build(
         )
 
     with gr.Row():
-        generate_btn = gr.Button("Generate test", variant="primary", scale=3)
+        generate_btn = gr.Button("Generate practice set", variant="primary", scale=3)
         reset_btn = gr.Button("Clear answers", size="sm", scale=1)
     status_box = gr.Markdown("_No test generated yet._")
+    notices_box = gr.Markdown()
 
     quiz_box = gr.Markdown()
     with gr.Column():
@@ -184,21 +195,20 @@ def build(
     review_box = gr.Markdown()
     score_box = gr.Markdown()
 
-    weak_btn = gr.Button("Revise my weak areas in the Revision Hub")
-    weak_md = gr.Markdown()
-
     current: Any = gr.State(value=None)
     started: Any = gr.State(value=None)
 
     refs: dict[str, Any] = {
         "intro": intro_md,
-        "scope": scope_box,
         "subject": subject_box,
         "target": target_box,
+        "difficulty": difficulty_box,
+        "pyq_mode": pyq_mode_box,
         "count": count_box,
         "generate": generate_btn,
         "reset": reset_btn,
         "status": status_box,
+        "notices": notices_box,
         "quiz": quiz_box,
         "answers": answer_boxes,
         "submit": submit_btn,
@@ -206,24 +216,13 @@ def build(
         "score": score_box,
         "state": current,
         "clock": started,
-        "weak": weak_btn,
-        "weak_md": weak_md,
     }
-    wire(gr, platform, refs, nav=nav, targets=targets or {})
+    wire(gr, platform, refs)
     return refs
 
 
-def _target_choices(catalog: Any, scope: str, subject: str) -> list[tuple[str, str]]:
-    """Choices of the target picker for the current scope + subject."""
-    item = TestScope.coerce(scope)
-    if item is TestScope.SUBJECT:
-        names = [f"{subject.title()} - full syllabus"]
-        return [(name, name) for name in names] + [
-            (chapter.name, chapter.name) for chapter in catalog.list(subject)
-        ]
-    if item is TestScope.TOPIC:
-        topics = sorted({name for name in catalog.names(subject)})
-        return [(name, name) for name in topics]
+def _target_choices(catalog: Any, subject: str) -> list[tuple[str, str]]:
+    """Indexed chapter choices for one subject."""
     return [(chapter.name, chapter.name) for chapter in catalog.list(subject)]
 
 
@@ -231,23 +230,36 @@ def wire(
     gr: Any,
     platform: GeniePlatform,
     refs: dict[str, Any],
-    *,
-    nav: Any | None = None,
-    targets: Mapping[str, Any] | None = None,
 ) -> None:
     """Bind the Practice tab's controls to the Practice service."""
     answers = refs["answers"]
-    outputs_after_status = [refs["quiz"]] + answers + [refs["state"], refs["clock"]]
+    outputs_after_status = [refs["notices"], refs["quiz"]] + answers + [
+        refs["state"],
+        refs["clock"],
+    ]
 
-    def pick_targets(scope: str, subject: str) -> Any:
-        choices = _target_choices(platform.catalog(), scope, subject)
-        return refresh(choices=choices, value=choices[0][1] if choices and scope == TestScope.SUBJECT.value else None)
+    def pick_targets(subject: str) -> Any:
+        choices = _target_choices(platform.catalog(), subject)
+        return refresh(choices=choices, value=None)
 
     def hidden() -> list[Any]:
         return [refresh(visible=False, choices=[], value=None, label=f"Q{n}") for n in range(1, MAX_TEST_QUESTIONS + 1)]
 
-    def build_test(scope: str, subject: str, target: str, count: float) -> list[Any]:
-        test = generate(platform, scope=scope, subject=subject, target=target, count=count)
+    def build_test(
+        subject: str,
+        target: str,
+        difficulty: str,
+        pyq_mode: bool,
+        count: float,
+    ) -> list[Any]:
+        test = generate(
+            platform,
+            subject=subject,
+            target=target,
+            count=count,
+            difficulty=difficulty,
+            pyq_mode=pyq_mode,
+        )
         updates = hidden()
         for index, question in enumerate(test.questions[:MAX_TEST_QUESTIONS]):
             updates[index] = refresh(
@@ -257,12 +269,17 @@ def wire(
                 visible=True,
             )
         status = (
-            f"**Status:** {test.count} question(s) generated in {test.scope} mode. "
-            "Answer and press Submit."
+            f"**Status:** {test.count} {test.difficulty} question(s) generated"
+            + (" in PYQ-style mode." if test.pyq_mode else ".")
+            + " Answer and press Submit."
             if test.questions
             else "**Status:** no usable questions came back - see the notes below."
         )
-        return [status, hide_source_markers(test.quiz_markdown())] + updates + [
+        return [
+            status,
+            notices_md(test.notices),
+            hide_source_markers(test.quiz_markdown()),
+        ] + updates + [
             test if test.questions else None,
             time.monotonic() if test.questions else None,
         ]
@@ -284,24 +301,21 @@ def wire(
     def clear(*_ignored: Any) -> list[Any]:
         return [refresh(value=None) for _ in answers]
 
-    def revise_weak() -> list[Any]:
-        areas = platform.practice.weak_topics(limit=6)
-        if not areas:
-            return [
-                "**No weak areas recorded yet.** Take a test above first - the Revision Hub "
-                "builds its sheet from the topics you actually lost marks in."
-            ] + (nav.tail("revision") if nav is not None else [])
-        lines = "\n".join(f"- {esc(area.name)} ({area.subject}, {area.accuracy_percent}%)" for area in areas)
-        return [
-            "**Your weakest topics so far**\n\n" + lines + "\n\nOpening the Revision Hub: press "
-            "*Revise my weak areas* there to build a sheet from exactly these topics."
-        ] + (nav.tail("revision") if nav is not None else [])
-
-    refs["scope"].change(pick_targets, inputs=[refs["scope"], refs["subject"]], outputs=[refs["target"]], queue=False)
-    refs["subject"].change(pick_targets, inputs=[refs["scope"], refs["subject"]], outputs=[refs["target"]], queue=False)
+    refs["subject"].change(
+        pick_targets,
+        inputs=[refs["subject"]],
+        outputs=[refs["target"]],
+        queue=False,
+    )
     refs["generate"].click(
         build_test,
-        inputs=[refs["scope"], refs["subject"], refs["target"], refs["count"]],
+        inputs=[
+            refs["subject"],
+            refs["target"],
+            refs["difficulty"],
+            refs["pyq_mode"],
+            refs["count"],
+        ],
         outputs=[refs["status"]] + outputs_after_status,
     )
     refs["submit"].click(
@@ -310,5 +324,3 @@ def wire(
         outputs=[refs["status"], refs["review"], refs["score"]],
     )
     refs["reset"].click(clear, inputs=answers, outputs=answers, queue=False)
-    weak_outputs = [refs["weak_md"]] + (nav.outputs if nav is not None else [])
-    refs["weak"].click(revise_weak, inputs=None, outputs=weak_outputs, queue=False)

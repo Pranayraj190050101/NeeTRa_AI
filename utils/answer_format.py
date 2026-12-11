@@ -13,8 +13,8 @@ promises:
    retrieved NCERT passages where possible and from honest, exam-safe coach
    guidance otherwise - never from invented facts, page numbers or statistics.
 
-The fallback text is deliberately conservative: a missing "NEET Importance"
-block must not become a fabricated weightage claim.
+The fallback text is deliberately conservative and does not invent exam
+frequency, weightage, facts or citations.
 """
 
 from __future__ import annotations
@@ -40,8 +40,7 @@ __all__ = [
 # ---------------------------------------------------------------------------
 EXPLANATION_SECTIONS: tuple[str, ...] = (
     "\U0001f4d8 Concept Explanation",
-    "\U0001f3af NEET Importance",
-    "\U0001f9e0 Key Points To Remember",
+    "\U0001f3af NEET Tip",
     "\u26a0 Common Student Mistakes",
     "\u2705 Quick Revision Notes",
 )
@@ -56,7 +55,7 @@ MCQ_SECTIONS: tuple[str, ...] = (
 PYQ_SECTIONS: tuple[str, ...] = (
     "\U0001f4dc How NEET Asks This",
     "\U0001f4d8 Concept Explanation",
-    "\U0001f3af NEET Importance",
+    "\U0001f3af NEET Tip",
     "\u26a0 Common Student Mistakes",
     "\u2705 Quick Revision Notes",
 )
@@ -78,20 +77,18 @@ SECTION_ALIASES: dict[str, tuple[str, ...]] = {
         "understanding",
         "what it says",
     ),
-    "\U0001f3af NEET Importance": (
+    "\U0001f3af NEET Tip": (
+        "neet tip",
+        "neet exam tip",
+        "exam tip",
+        "tip for neet",
+        "neet strategy",
+        "exam strategy",
         "neet importance",
         "importance for neet",
-        "importance",
-        "why it matters",
-        "significance",
-        "weightage",
-    ),
-    "\U0001f9e0 Key Points To Remember": (
         "key points to remember",
         "key points",
         "important points",
-        "key takeaways",
-        "takeaways",
     ),
     "\u26a0 Common Student Mistakes": (
         "common student mistakes",
@@ -273,7 +270,7 @@ def _bullets(sentences: list[str]) -> str:
 def _revision_body_from_answer(bodies: dict[str, list[str]]) -> str:
     """Reuse concise topic facts when the model omits its revision recap."""
     candidates: list[str] = []
-    for title in (EXPLANATION_SECTIONS[0], EXPLANATION_SECTIONS[2]):
+    for title in (EXPLANATION_SECTIONS[0], EXPLANATION_SECTIONS[1]):
         body, _ = _merge_unique_bodies(bodies[title])
         for line in body.splitlines():
             line = re.sub(r"^[ \t]*(?:[-*+]\s*|\d+[.)]\s*)", "", line).strip()
@@ -287,10 +284,9 @@ def _revision_body_from_answer(bodies: dict[str, list[str]]) -> str:
     return _bullets(candidates)
 
 
-def _importance_body() -> str:
+def _neet_tip_body() -> str:
     return (
-        "- No question-frequency claim is made without a source; revise the topic's NCERT definition "
-        "and stated application."
+        "- Check the exact NCERT condition or distinction before choosing between close options."
     )
 
 
@@ -319,20 +315,12 @@ def fallback_body(
             "- No relevant textbook passage was retrieved; verify this topic's definition and "
             "formula in the relevant NCERT chapter."
         )
-    if "key points" in normalised:
-        if sentences:
-            return _bullets(sentences[:4])
-        return (
-            "- Write one line for the definition, one for the condition it applies under, and one "
-            "for the most common exception.\n"
-            "- Close the book and recall those three lines before moving to the next topic."
-        )
     if "quick revision notes" in normalised:
         if sentences:
             return "\n".join(f"- {sentence[:160]}" for sentence in sentences[:5])
         return "- Recall the topic's definition, relation and condition from the explanation above."
-    if "neet importance" in normalised:
-        return _importance_body()
+    if "neet tip" in normalised:
+        return _neet_tip_body()
     if "common student mistakes" in normalised:
         return _mistakes_body()
     if "practice mcqs" in normalised:
