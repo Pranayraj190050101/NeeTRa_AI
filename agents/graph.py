@@ -353,14 +353,26 @@ class TutorGraph:
     def _error_update(self, state: TutorState, node: str, detail: str) -> dict[str, Any]:
         notices = list(state.get("notices") or [])
         add_notice(notices, f"The {node} step failed.")
-        return {
-            "error": f"{node}: {detail}",
-            "mode": AnswerMode.coerce(state.get("mode"), default=self.settings.answer_mode).value,
-            "answer": (
+        lowered_detail = detail.lower()
+        if any(
+            marker in lowered_detail
+            for marker in ("rate_limit_exceeded", "input tokens per minute", "itpm")
+        ):
+            answer = (
+                "**Genie has reached Groq's current input-token limit.** "
+                "Wait about a minute before retrying once. Repeated retries can keep "
+                "you over the limit; if it persists, check the model's quota or your Groq tier."
+            )
+        else:
+            answer = (
                 "**Genie could not finish that answer.** Please try again in a moment. "
                 "If the problem continues, use **Try reconnecting** on the Ask Genie page. "
                 "You can still review Dashboard and Progress meanwhile."
-            ),
+            )
+        return {
+            "error": f"{node}: {detail}",
+            "mode": AnswerMode.coerce(state.get("mode"), default=self.settings.answer_mode).value,
+            "answer": answer,
             "citations": [],
             "notices": notices,
         }

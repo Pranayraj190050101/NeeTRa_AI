@@ -146,7 +146,7 @@ class IngestionReport:
                 error = str(failure.get("error", "")).replace("|", "\\|").replace("\n", " ")
                 lines.append(f"| `{failure.get('file', '')}` | {error} |")
         else:
-            lines.append("_No OCR or ingestion issues were recorded._")
+            lines.append("_No file or page-level extraction failures were recorded; OCR was not run._")
         lines.append("")
         return "\n".join(lines)
 

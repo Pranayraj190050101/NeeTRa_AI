@@ -101,13 +101,23 @@ def test_dashboard_payload_has_every_section_the_tab_renders(platform: GeniePlat
     payload = platform.dashboard()
     assert set(payload) == {"welcome", "motivation", "stats", "subjects", "actions", "capabilities"}
     assert payload["welcome"]["chapters"] == 3
-    assert payload["welcome"]["modules"] == [
-        "Ask Genie", "Practice", "Progress", "Revision Hub", "Dashboard"
-    ]
+    assert payload["welcome"]["modules"] == ["Ask Genie", "Practice", "Dashboard"]
     assert payload["stats"]["tests"] == 0
     assert payload["motivation"]["line"]
     assert [card["subject"] for card in payload["subjects"]] == ["physics", "chemistry", "biology"]
     assert len(payload["actions"]) == len(QUICK_ACTIONS)
+
+
+def test_dashboard_separates_doubts_from_practice_questions(platform: GeniePlatform) -> None:
+    platform.progress.bump("doubts", count=2)
+    test = platform.generate_test(scope=Scope.CHAPTER, subject="physics", target="Mechanics", count=2)
+    platform.submit_test(test, [1, 1])
+
+    stats = platform.dashboard()["stats"]
+
+    assert stats["doubts"] == 2
+    assert stats["tests"] == 1
+    assert stats["questions"] == 2
 
 
 def test_subject_cards_report_coverage_and_verdict(platform: GeniePlatform) -> None:
@@ -128,8 +138,6 @@ def test_quick_actions_address_real_tabs_and_controls() -> None:
     assert {action["key"] for action in QUICK_ACTIONS} == {
         "ask_doubt",
         "practice_mcqs",
-        "quick_revision",
-        "mock_test",
     }
     for action in QUICK_ACTIONS:
         assert action["tab"] in {"dashboard", "learn", "practice", "ask-genie", "progress", "revision"}
@@ -202,6 +210,56 @@ def test_generate_test_returns_answerable_questions(platform: GeniePlatform) -> 
     quiz = test.quiz_markdown()
     assert "Correct answer" not in quiz  # the quiz must not spoil the answers
     assert len(test.widget_updates()) == 4
+
+
+def test_practice_parameters_shape_and_label_the_generated_questions(
+    platform: GeniePlatform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured = []
+
+    def generate(task):
+        captured.append(task)
+        return """
+Q1. Which law relates force to acceleration?
+(1) Newton's first law
+(2) Newton's second law
+(3) Newton's third law
+(4) Law of gravitation
+ANSWER: 2
+EXPLANATION: The second law relates net force to acceleration.
+TOPIC: Newton's laws
+
+Q2. Which quantity is conserved in an isolated system?
+(1) Momentum
+(2) Acceleration
+(3) Net force
+(4) Displacement
+ANSWER: 1
+EXPLANATION: Total momentum remains constant when external force is zero.
+TOPIC: Momentum
+"""
+
+    monkeypatch.setattr(platform.practice.generator, "execute", generate)
+    test = platform.generate_test(
+        scope=Scope.CHAPTER,
+        subject="physics",
+        target="Mechanics",
+        count=2,
+        difficulty="challenging",
+        pyq_mode=True,
+    )
+
+    assert test.ok and test.count == 2
+    assert test.difficulty == "challenging" and test.pyq_mode
+    assert "Challenging" in captured[0].system
+    assert "PYQ-style mode: yes" in captured[0].system
+    assert "not official past-paper questions" in test.quiz_markdown()
+    assert test.as_dict()["difficulty"] == "challenging"
+
+
+def test_invalid_practice_difficulty_is_rejected(platform: GeniePlatform) -> None:
+    with pytest.raises(ValueError, match="Unsupported practice difficulty"):
+        platform.generate_test(subject="physics", target="Mechanics", difficulty="impossible")
 
 
 def test_generated_test_count_is_clamped_to_the_widget_budget(platform: GeniePlatform) -> None:

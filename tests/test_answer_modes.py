@@ -27,8 +27,7 @@ from utils.constants import AnswerMode, Intent
 #: The section list quoted verbatim from the product requirement.
 REQUIRED_FORMAT = [
     "\U0001f4d8 Concept Explanation",
-    "\U0001f3af NEET Importance",
-    "\U0001f9e0 Key Points To Remember",
+    "\U0001f3af NEET Tip",
     "\u26a0 Common Student Mistakes",
     "\u2705 Quick Revision Notes",
 ]
@@ -97,7 +96,7 @@ def test_mode_intent_bridge_keeps_unserved_intents_deferred() -> None:
 
 
 # ------------------------------------------------------------------------ sections
-def test_detailed_mode_uses_the_required_five_section_format() -> None:
+def test_detailed_mode_uses_the_required_four_section_format() -> None:
     assert list(EXPLANATION_SECTIONS) == REQUIRED_FORMAT
     assert format_contract(AnswerMode.DETAILED) == " | ".join(REQUIRED_FORMAT)
     assert sections_for(AnswerMode.QUICK_REVISION) == EXPLANATION_SECTIONS
@@ -113,11 +112,11 @@ def test_practice_modes_have_their_own_contracts() -> None:
 def test_headings_are_relabelled_without_touching_the_body() -> None:
     text = "### Concept Explanation\n\nThe chloroplast hosts photosynthesis.\n\n**Key Points**\n- ATP and NADPH"
     present = present_sections(text, AnswerMode.DETAILED)
-    assert "\U0001f9e0 Key Points To Remember" in present
+    assert "\U0001f3af NEET Tip" in present
 
     repaired = enforce_format(text, AnswerMode.DETAILED, subject="biology")
     assert "### \U0001f4d8 Concept Explanation" in repaired.text
-    assert "### \U0001f9e0 Key Points To Remember" in repaired.text
+    assert "### \U0001f3af NEET Tip" in repaired.text
     assert "The chloroplast hosts photosynthesis." in repaired.text
     assert repaired.relabelled == 2
     assert repaired.summary().startswith("standardised 2 heading(s)")
@@ -126,8 +125,7 @@ def test_headings_are_relabelled_without_touching_the_body() -> None:
 def test_missing_sections_are_appended_in_canonical_order() -> None:
     text = "### \U0001f4d8 Concept Explanation\n\nDiffusion is the net movement of particles."
     assert missing_sections(text, AnswerMode.DETAILED) == [
-        "\U0001f3af NEET Importance",
-        "\U0001f9e0 Key Points To Remember",
+        "\U0001f3af NEET Tip",
         "\u26a0 Common Student Mistakes",
         "\u2705 Quick Revision Notes",
     ]
@@ -143,7 +141,7 @@ def test_repair_deduplicates_and_reorders_repeated_sections() -> None:
         "### Quick Revision\n\n- One photoelectric-effect recall point.\n\n"
         "### Concept Explanation\n\nThe photoelectric effect ejects electrons.\n\n"
         "### Quick Revision Notes\n\n- One photoelectric-effect recall point.\n\n"
-        "### NEET Importance\n\n- Recall the threshold frequency."
+        "        ### NEET Tip\n\n- Recall the threshold frequency."
     )
 
     repaired = enforce_format(text, AnswerMode.QUICK_REVISION)
@@ -161,7 +159,8 @@ def test_missing_revision_fallback_stays_on_topic_and_avoids_unsourced_claims() 
 
     assert "potential energy" not in repaired.text.lower()
     assert "capacitance" not in repaired.text.lower()
-    assert "question-frequency claim" in repaired.text
+    assert "condition" in repaired.text.lower()
+    assert "2019" not in repaired.text
 
 
 def test_missing_revision_section_reuses_the_answered_topic() -> None:
@@ -208,20 +207,18 @@ def test_prose_that_happens_to_mention_mistakes_is_not_treated_as_a_heading() ->
     text = (
         "### \U0001f4d8 Concept Explanation\n\n"
         "Students often repeat common mistakes in the lab, so read the procedure twice.\n\n"
-        "### \U0001f3af NEET Importance\n\n"
+        "### \U0001f3af NEET Tip\n\n"
         "Statement based items are asked from this line.\n"
     )
     complete = "\n\n".join(
         [
             text.rstrip(),
-            "### \U0001f9e0 Key Points To Remember\n\n- Definition, condition, exception.",
             "### \u26a0 Common Student Mistakes\n\n- Skipping units.",
             "### \u2705 Quick Revision Notes\n\n- Recall in one line.",
         ]
     )
     assert not enforce_format(complete, AnswerMode.DETAILED).changed
     assert enforce_format(text, AnswerMode.DETAILED).added == [
-        "\U0001f9e0 Key Points To Remember",
         "\u26a0 Common Student Mistakes",
         "\u2705 Quick Revision Notes",
     ]

@@ -368,12 +368,10 @@ def built(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> FakeGradio:
 # ---------------------------------------------------------------------------
 # Navigation
 # ---------------------------------------------------------------------------
-def test_navigation_is_exactly_the_five_student_modules(built: FakeGradio) -> None:
+def test_navigation_is_focused_on_the_two_journeys_and_dashboard(built: FakeGradio) -> None:
     assert built.labels() == [
         "🤖 Ask Genie",
         "🎯 Practice",
-        "📈 Progress",
-        "📝 Revision Hub",
         "🏠 Dashboard",
     ]
     assert built.tabs().props["selected"] == "ask-genie"
@@ -420,7 +418,6 @@ def test_module_tabs_carry_the_ids_the_shortcuts_jump_to(built: FakeGradio) -> N
     assert sum(isinstance(node, Tabs) for node in built.created) == 1
     assert ids["🏠 Dashboard"] == "dashboard"
     assert ids["🤖 Ask Genie"] == "ask-genie"
-    assert ids["📝 Revision Hub"] == "revision"
 
 
 # ---------------------------------------------------------------------------
@@ -430,17 +427,20 @@ def test_ask_genie_has_simple_student_controls_and_suggestions(built: FakeGradio
     ask_tab = next(child for child in built.tabs().find("tab") if child.props.get("label") == "🤖 Ask Genie")
     assert ask_tab.find("chatbot")
     modes = ask_tab.find("radio")[0]
-    assert [value for _, value in modes.props["choices"]] == [mode.value for mode in AnswerMode]
+    assert [value for _, value in modes.props["choices"]] == [
+        AnswerMode.DETAILED.value,
+        AnswerMode.QUICK_REVISION.value,
+    ]
     assert ask_tab.find("textbox")
     assert not ask_tab.find("slider"), "technical retrieval controls stay out of the student UI"
     assert not ask_tab.find("examples")
     for label in (
         "Explain Cell Cycle",
         "Explain Photoelectric Effect",
-        "10 MCQs: Thermodynamics",
-        "Revise Molecular Basis of Inheritance",
     ):
         assert built.by_label(label)
+    assert not ask_tab.find("image")
+    assert not any(node.kind == "accordion" and "photo" in str(node.args[0]).lower() for node in ask_tab.find("accordion"))
     text = "\n".join(node.props.get("value") or "" for node in ask_tab.find("markdown"))
     assert "Knowledge Base Ready" not in text
     assert "LLM Ready" not in text
@@ -452,7 +452,7 @@ def test_ask_genie_has_simple_student_controls_and_suggestions(built: FakeGradio
         for node in built.created
     )
     assert "You're all set." not in text
-    assert "Student Profile" in text
+    assert "NCERT" in text
 
 
 def test_ask_genie_send_handler_uses_only_student_inputs(built: FakeGradio) -> None:
@@ -467,32 +467,6 @@ def test_source_markers_are_hidden_but_numeric_ranges_are_preserved() -> None:
 
     assert "[1]" not in rendered
     assert "[1, 2]" in rendered
-
-
-def test_ask_genie_photo_upload_prefills_editable_question_without_sending(
-    built: FakeGradio, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
-) -> None:
-    assert any(
-        node.kind == "accordion" and node.args[0] == "📷 Ask with a photo"
-        for node in built.created
-    )
-    assert built.by_label("Upload your question photo").kind == "image"
-
-    image_path = tmp_path / "doubt.png"
-    image_path.write_bytes(b"uploaded image")
-    monkeypatch.setattr(
-        GeniePlatform,
-        "extract_photo_question",
-        lambda _self, _image, *, subject=None: "Find the acceleration of the body.",
-    )
-
-    event = built.event_for("Read uploaded photo")
-    text, status = event.call(str(image_path), "physics")
-
-    assert text == "Find the acceleration of the body."
-    assert "Review or edit" in status
-    assert [component.kind for component in event.outputs] == ["textbox", "markdown"]
-    assert event.component is not built.by_label("Send to Genie")
 
 
 # ---------------------------------------------------------------------------
@@ -527,87 +501,28 @@ def test_tabnav_understands_the_injected_build(built: FakeGradio) -> None:
 # Dashboard shortcuts
 # ---------------------------------------------------------------------------
 def test_dashboard_practice_shortcut_configures_and_jumps(built: FakeGradio, stub: StubTutor) -> None:
-    event = built.event_for("🎯 Practice Tests")
-    guidance, scope_update, tabs_update = event.call()
-    assert "Practice" in guidance
-    assert scope_update["value"] == "chapter"
+    event = built.event_for("🎯 Start PYQ Practice")
+    (tabs_update,) = event.call()
     assert tabs_update.props["selected"] == "practice"
 
 
 def test_dashboard_ask_shortcut_drafts_into_the_chat_box(built: FakeGradio, stub: StubTutor) -> None:
-    event = built.event_for("💬 Ask a Doubt")
-    guidance, mode_update, message_update, tabs_update = event.call()
-    assert "Ask Genie" in guidance
-    assert mode_update["value"] == AnswerMode.DETAILED.value
-    assert "trap" in message_update["value"]
+    event = built.event_for("💬 Ask Genie")
+    (tabs_update,) = event.call()
     assert tabs_update.props["selected"] == "ask-genie"
 
 
 def test_dashboard_refresh_recounts_from_the_store(built: FakeGradio, stub: StubTutor) -> None:
     outputs = built.event_for("Refresh dashboard").outputs
     values = built.event_for("Refresh dashboard").call()
-    assert len(values) == len(outputs) == 3
-    assert "Questions answered" in values[0]
-    assert "Focus topics" in values[1]
-
-
-def test_dashboard_revision_and_progress_cards_open_the_right_tabs(built: FakeGradio) -> None:
-    _guidance, revision_tabs = built.event_for("🔄 Revision Planner").call()
-    _progress_guidance, progress_tabs = built.event_for("📈 Progress Dashboard").call()
-    assert revision_tabs.props["selected"] == "revision"
-    assert progress_tabs.props["selected"] == "progress"
+    assert len(values) == len(outputs) == 1
+    assert "Questions Asked" in values[0]
+    assert "Weak Topics" in values[0]
 
 
 # ---------------------------------------------------------------------------
 # Learn
 # ---------------------------------------------------------------------------
-def test_learn_tab_offers_the_indexed_chapters(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> None:
-    settings = settings.model_copy(update={"learn_enabled": True})
-    app_module.build_app(settings, tutor=stub)
-    learn_tab = next(child for child in fake_gr.tabs().find("tab") if child.props.get("label") == "📚 Learn")
-    dropdowns = learn_tab.find("dropdown")
-    subjects, chapters = dropdowns[0], dropdowns[1]
-    assert [value for _, value in subjects.props["choices"]][:3] == ["physics", "chemistry", "biology"]
-    assert "Mechanics" in [name for _, name in chapters.props["choices"]]
-
-
-def test_learn_generate_builds_the_four_section_page(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> None:
-    settings = settings.model_copy(update={"learn_enabled": True})
-    app_module.build_app(settings, tutor=stub)
-    page, status = fake_gr.call("Generate study page", "physics", "Mechanics", "")
-    for heading in ("Summary", "High-Yield Concepts", "Important NEET Points", "Quick Revision Notes"):
-        assert heading in page, f"missing section {heading}"
-    assert "Status" in status
-    assert "[1]" not in page
-    assert "reference" not in status.lower()
-
-
-def test_learn_topic_box_works_without_a_chapter(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> None:
-    settings = settings.model_copy(update={"learn_enabled": True})
-    app_module.build_app(settings, tutor=stub)
-    page, _status = fake_gr.call("Generate study page", "physics", "", "photoelectric effect")
-    assert "Mock study material" in page or "High-Yield" in page
-
-
-def test_learn_ask_button_prefills_the_coach(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> None:
-    settings = settings.model_copy(update={"learn_enabled": True})
-    app_module.build_app(settings, tutor=stub)
-    preview, message_update, mode_update, tabs_update = fake_gr.call("Ask Genie about this chapter", "Mechanics", "")
-    assert "Drafted for Ask Genie" in preview
-    assert "Mechanics" in message_update["value"]
-    assert mode_update["value"] == "detailed"
-    assert tabs_update.props["selected"] == "ask-genie"
-
-
-def test_learn_refresh_rebuilds_the_choices(fake_gr: FakeGradio, settings: Any, stub: StubTutor) -> None:
-    settings = settings.model_copy(update={"learn_enabled": True})
-    app_module.build_app(settings, tutor=stub)
-    subjects, chapters, intro = fake_gr.call("Refresh chapters")
-    assert subjects["choices"]
-    assert "chapters" in intro.lower() or "index" in intro.lower()
-    assert chapters["choices"] or chapters["value"] is None
-
-
 # ---------------------------------------------------------------------------
 # Practice
 # ---------------------------------------------------------------------------
@@ -619,23 +534,40 @@ def _picks_for(test: Any, answer: int = 1) -> list[int | None]:
 
 
 def test_practice_generate_reveals_one_radio_per_question(built: FakeGradio, stub: StubTutor) -> None:
-    values = built.call("Generate test", "chapter", "physics", "Mechanics", 3)
-    status, quiz, radios, stored, clock = values[0], values[1], values[2:17], values[17], values[18]
+    practice = next(tab for tab in built.tabs().find("tab") if tab.props.get("id") == "practice")
+    assert [component.props["label"] for component in practice.find("dropdown")][:3] == [
+        "Subject",
+        "Chapter",
+        "Difficulty",
+    ]
+    assert practice.find("checkbox")[0].props["label"] == "PYQ-style mode"
+    values = built.call("Generate practice set", "physics", "Mechanics", "moderate", True, 3)
+    status, notices, quiz, radios, stored, clock = (
+        values[0],
+        values[1],
+        values[2],
+        values[3:18],
+        values[18],
+        values[19],
+    )
     assert len(radios) == MAX_TEST_QUESTIONS
     visible = [radio for radio in radios if radio.get("__update__") and radio["visible"]]
     hidden = [radio for radio in radios if not radio.get("visible")]
     assert len(visible) == 3 and len(hidden) == MAX_TEST_QUESTIONS - 3
     assert "Question" in quiz or "Q1" in quiz
     assert stored is not None and len(stored.questions) == 3
+    assert stored.difficulty == "moderate" and stored.pyq_mode
+    assert "not official" in quiz.lower()
     assert isinstance(clock, float)
-    assert "3 question(s)" in status
+    assert "3 moderate question(s)" in status
     assert "passage" not in status.lower()
+    assert not notices
 
 
 def test_practice_submit_scores_and_persists(built: FakeGradio, stub: StubTutor) -> None:
     platform = stub.platform()
-    values = built.call("Generate test", "chapter", "physics", "Mechanics", 4)
-    test, clock = values[17], values[18]
+    values = built.call("Generate practice set", "physics", "Mechanics", "moderate", True, 4)
+    test, clock = values[18], values[19]
     status, review, score = built.call(
         "Submit answers and score", test, clock, *_picks_for(test, answer=1)
     )
@@ -651,74 +583,26 @@ def test_practice_submit_without_a_test_is_explained(built: FakeGradio) -> None:
     assert review == status
 
 
-def test_practice_weak_area_button_points_at_the_revision_hub(built: FakeGradio, stub: StubTutor) -> None:
-    values = built.call("Revise my weak areas in the Revision Hub")
-    assert values[0]
-    if len(values) > 1:
-        assert values[1].props["selected"] == "revision"
+def test_non_core_modules_stay_hidden_even_with_optional_flag_enabled(
+    fake_gr: FakeGradio, settings: Any, stub: StubTutor
+) -> None:
+    settings = settings.model_copy(update={"learn_enabled": True})
+    app_module.build_app(settings, tutor=stub)
+    assert fake_gr.labels() == ["🤖 Ask Genie", "🎯 Practice", "🏠 Dashboard"]
 
 
-# ---------------------------------------------------------------------------
-# Progress
-# ---------------------------------------------------------------------------
-def test_progress_reads_the_store_after_a_test(built: FakeGradio, stub: StubTutor) -> None:
+def test_dashboard_displays_doubt_count_separately_from_test_attempts(
+    built: FakeGradio, stub: StubTutor
+) -> None:
     platform = stub.platform()
-    values = built.call("Generate test", "chapter", "physics", "Mechanics", 3)
-    test, clock = values[17], values[18]
-    built.call("Submit answers and score", test, clock, *_picks_for(test, answer=2))
+    platform.progress.bump("doubts", count=2)
+    test = platform.generate_test(subject="physics", target="Mechanics", count=2)
+    platform.submit_test(test, [1, 1])
 
-    headline, subjects, chapters, weak, activity, daily = built.call("Refresh")
-    assert "1" in headline
-    assert "Physics" in subjects
-    assert "Mechanics" in chapters
-    assert "Q1" in activity or "Mechanics" in activity
-    assert daily.count("-") >= 0  # the 14-day table renders
-    assert platform.progress.stats()["tests"] == 1
+    dashboard = built.event_for("Refresh dashboard").call()[0]
 
-
-def test_progress_reset_empties_the_store(built: FakeGradio, stub: StubTutor) -> None:
-    platform = stub.platform()
-    values = built.call("Generate test", "chapter", "physics", "Mechanics", 2)
-    built.call("Submit answers and score", values[17], values[18], *_picks_for(values[17]))
-    assert platform.progress.stats()["tests"] == 1
-    headline = built.call("Reset history")[0]
-    assert "History cleared" in headline
-    assert platform.progress.stats()["tests"] == 0
-
-
-# ---------------------------------------------------------------------------
-# Revision Hub
-# ---------------------------------------------------------------------------
-def test_revision_deliverables_are_all_offered(built: FakeGradio) -> None:
-    revision_tab = next(child for child in built.tabs().find("tab") if child.props.get("label") == "📝 Revision Hub")
-    sheet_types = [value for _, value in revision_tab.find("radio")[0].props["choices"]]
-    assert {"flash_notes", "formula_sheet", "high_yield", "last_minute"} <= set(sheet_types)
-
-
-def test_revision_sheet_keeps_its_section_contract(built: FakeGradio, stub: StubTutor) -> None:
-    status, sheet, _weak = built.call("Generate sheet", "formula_sheet", "physics", "Mechanics")
-    assert "Status" in status
-    assert "###" in sheet
-    assert sheet != ""
-    assert "passage" not in status.lower()
-    assert "[1]" not in sheet
-
-
-def test_revision_weak_area_sheet_uses_the_history(built: FakeGradio, stub: StubTutor) -> None:
-    platform = stub.platform()
-    values = built.call("Generate test", "chapter", "physics", "Mechanics", 4)
-    built.call("Submit answers and score", values[17], values[18], *_picks_for(values[17], answer=1))
-    status, sheet, weak = built.call("Revise my weak areas", "flash_notes")
-    assert platform.progress.stats()["revision_sheets"] == 1
-    assert "Status" in status and sheet
-    assert "Topic" in weak or "No weak areas" in weak or "no weak" in weak.lower()
-
-
-def test_revision_can_draft_a_doubt_for_the_coach(built: FakeGradio, stub: StubTutor) -> None:
-    preview, message_update, mode_update, tabs_update = built.call("Ask Genie to explain these", "Mechanics")
-    assert "Drafted for Ask Genie" in preview
-    assert mode_update["value"] == "quick_revision"
-    assert tabs_update.props["selected"] == "ask-genie"
+    assert "| 2 | 1 |" in dashboard
+    assert "Accuracy" in dashboard and "Weak Topics" in dashboard
 
 
 # ---------------------------------------------------------------------------
@@ -739,12 +623,10 @@ def test_the_layout_is_rebuilt_on_a_second_call(fake_gr: FakeGradio, settings: A
     first = len(fake_gr.created)
     app_module.build_app(settings, tutor=stub)
     assert len(fake_gr.created) > first
-    assert fake_gr.labels() == [
-        "🤖 Ask Genie", "🎯 Practice", "📈 Progress", "📝 Revision Hub", "🏠 Dashboard"
-    ]
+    assert fake_gr.labels() == ["🤖 Ask Genie", "🎯 Practice", "🏠 Dashboard"]
 
 
 def test_clock_helper_is_used_for_duration(built: FakeGradio, stub: StubTutor) -> None:
-    values = built.call("Generate test", "topic", "physics", "Newton's second law", 2)
-    started = values[18]
+    values = built.call("Generate practice set", "physics", "Newton's second law", "easy", False, 2)
+    started = values[19]
     assert started <= time.monotonic()

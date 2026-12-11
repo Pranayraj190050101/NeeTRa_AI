@@ -113,13 +113,8 @@ _MOCK_BODIES: dict[str, str] = {
         "and expanded line by line.\n"
         "- Mock mode only proves that the coach section layout reaches the chat UI."
     ),
-    "\U0001f3af NEET Importance": (
-        "- Topics like this are asked as statement-based and assertion-reason items.\n"
-        "- A real run scores each section against your indexed chapters."
-    ),
-    "\U0001f9e0 Key Points To Remember": (
-        "- Definition, condition of validity, one exception - three recall lines.\n"
-        "- Keep the NCERT wording, because NEET options reuse it verbatim."
+    "\U0001f3af NEET Tip": (
+        "- Check the exact NCERT condition before choosing between close options."
     ),
     "\u26a0 Common Student Mistakes": (
         "- Paraphrasing the textbook and then losing marks on factual options.\n"

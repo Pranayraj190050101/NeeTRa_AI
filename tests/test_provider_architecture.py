@@ -26,6 +26,7 @@ from config import (
     mask_secret,
 )
 from llm.factory import LLMFactory
+from llm.gemini_client import GeminiChatClient
 from llm.groq_client import GroqChatClient
 from llm.huggingface_client import HuggingFaceChatClient
 from llm.base import LLMError
@@ -66,6 +67,23 @@ class FakeGroqClient:
         )
 
 
+class FakeGeminiClient:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.models = SimpleNamespace(
+            generate_content=self._generate_content,
+            generate_content_stream=self._generate_content_stream,
+        )
+
+    def _generate_content(self, **params: Any) -> Any:
+        self.calls.append(params)
+        return SimpleNamespace(text="Hi there")
+
+    def _generate_content_stream(self, **params: Any) -> Any:
+        self.calls.append(params)
+        return iter([SimpleNamespace(text="Hi"), SimpleNamespace(text=" there")])
+
+
 # --------------------------------------------------------------------------
 # 1. Provider resolution
 # --------------------------------------------------------------------------
@@ -75,6 +93,9 @@ def test_llm_provider_resolves_groq() -> None:
 
 def test_llm_provider_alias_hf_maps_to_huggingface() -> None:
     assert make_settings(llm_provider="hf").resolved_llm_provider == "huggingface"
+
+def test_llm_provider_resolves_gemini() -> None:
+    assert make_settings(llm_provider="gemini").resolved_llm_provider == "gemini"
 
 
 def test_llm_provider_alias_huggingface_is_canonical() -> None:
@@ -86,7 +107,7 @@ def test_llm_provider_mock() -> None:
 
 
 def test_provider_defaults_to_three_supported_values() -> None:
-    assert set(PROVIDERS) == {"groq", "huggingface", "mock"}
+    assert set(PROVIDERS) == {"groq", "gemini", "huggingface", "mock"}
 
 
 def test_active_model_tracks_provider() -> None:
@@ -94,6 +115,7 @@ def test_active_model_tracks_provider() -> None:
         make_settings(llm_provider="groq", groq_api_key="gsk_x", groq_model="llama-3.3-70b").active_llm_model
         == "llama-3.3-70b"
     )
+    assert make_settings(llm_provider="gemini").active_llm_model == "gemini-4-hydrogen"
     assert make_settings(llm_provider="mock").active_llm_model == "rule-based stub"
     assert make_settings(llm_provider="huggingface").active_llm_model == make_settings().llm_model
 
@@ -114,6 +136,19 @@ def test_provider_and_groq_settings_read_from_environment(monkeypatch: pytest.Mo
     assert settings.groq_configured is True
 
 
+def test_gemini_settings_read_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "google_key_from_env")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test-model")
+    monkeypatch.delenv("NEET_LLM_BACKEND", raising=False)
+
+    settings = Settings(_env_file=None)
+    assert settings.resolved_llm_provider == "gemini"
+    assert settings.gemini_api_key == "google_key_from_env"
+    assert settings.gemini_model == "gemini-test-model"
+    assert settings.gemini_configured is True
+
+
 def test_llm_provider_wins_over_legacy_backend(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("NEET_LLM_BACKEND", "hf")
@@ -132,6 +167,12 @@ def test_groq_without_api_key_raises_clear_error() -> None:
     message = str(exc.value)
     assert "GROQ_API_KEY" in message
     assert "groq" in message.lower()
+
+def test_gemini_without_api_key_raises_clear_error() -> None:
+    settings = make_settings(llm_provider="gemini", gemini_api_key=None)
+    with pytest.raises(ProviderConfigError) as exc:
+        settings.validate_llm_provider()
+    assert "GEMINI_API_KEY" in str(exc.value)
 
 
 def test_validation_error_never_leaks_the_secret() -> None:
@@ -163,6 +204,14 @@ def test_groq_requires_a_configured_model() -> None:
         settings.validate_llm_provider()
     assert "GROQ_MODEL" in str(exc.value)
 
+def test_gemini_requires_a_configured_model() -> None:
+    settings = make_settings(
+        llm_provider="gemini", gemini_api_key="google_key", gemini_model="   "
+    )
+    with pytest.raises(ProviderConfigError) as exc:
+        settings.validate_llm_provider()
+    assert "GEMINI_MODEL" in str(exc.value)
+
 
 def test_huggingface_requires_a_configured_model() -> None:
     settings = make_settings(llm_provider="huggingface", llm_model="")
@@ -193,6 +242,19 @@ def test_groq_diagnostic_reports_provider_and_model() -> None:
         "api_key": mask_secret("gsk_abc1234"),
     }
 
+def test_gemini_diagnostic_masks_api_key() -> None:
+    secret = "google_secret_1234"
+    info = make_settings(
+        llm_provider="gemini", gemini_api_key=secret
+    ).llm_provider_diagnostic()
+    assert info == {
+        "provider": "gemini",
+        "model": "gemini-4-hydrogen",
+        "configured": True,
+        "api_key": mask_secret(secret),
+    }
+    assert secret not in str(info)
+
 
 # --------------------------------------------------------------------------
 # 4. Fallback compatibility (legacy NEET_LLM_BACKEND)
@@ -221,6 +283,13 @@ def test_factory_returns_groq_for_groq_provider() -> None:
     assert isinstance(client, GroqChatClient)
     assert client.name == "groq"
 
+def test_factory_returns_gemini_for_gemini_provider() -> None:
+    client = LLMFactory.create(
+        make_settings(llm_provider="gemini", gemini_api_key="google_key")
+    )
+    assert isinstance(client, GeminiChatClient)
+    assert client.name == "gemini"
+
 
 def test_factory_returns_huggingface_for_legacy_hf_backend() -> None:
     assert isinstance(LLMFactory.create(make_settings(llm_backend="hf")), HuggingFaceChatClient)
@@ -229,6 +298,10 @@ def test_factory_returns_huggingface_for_legacy_hf_backend() -> None:
 def test_factory_fails_fast_for_groq_without_key() -> None:
     with pytest.raises(ProviderConfigError):
         LLMFactory.create(make_settings(llm_provider="groq", groq_api_key=None))
+
+def test_factory_fails_fast_for_gemini_without_key() -> None:
+    with pytest.raises(ProviderConfigError):
+        LLMFactory.create(make_settings(llm_provider="gemini", gemini_api_key=None))
 
 
 # --------------------------------------------------------------------------
@@ -295,3 +368,90 @@ def test_groq_sdk_errors_are_wrapped_in_llmerror() -> None:
     client = GroqChatClient(_groq_settings(), client=ExplodingClient())
     with pytest.raises(LLMError):
         client.generate([{"role": "user", "content": "hi"}])
+
+
+# --------------------------------------------------------------------------
+# GeminiChatClient behaviour with an injected SDK client
+# --------------------------------------------------------------------------
+def _gemini_settings() -> Settings:
+    return make_settings(llm_provider="gemini", gemini_api_key="google_secret_1234")
+
+
+def test_gemini_blocking_generation_and_params() -> None:
+    fake = FakeGeminiClient()
+    client = GeminiChatClient(_gemini_settings(), client=fake)
+    answer = client.generate(
+        [
+            {"role": "system", "content": "You are a NEET tutor."},
+            {"role": "user", "content": "What is the mole?"},
+        ],
+        max_new_tokens=128,
+        temperature=0.3,
+    )
+
+    assert answer == "Hi there"
+    params = fake.calls[0]
+    assert params["model"] == "gemini-4-hydrogen"
+    assert params["contents"] == [
+        {"role": "user", "parts": [{"text": "What is the mole?"}]}
+    ]
+    assert params["config"] == {
+        "system_instruction": "You are a NEET tutor.",
+        "temperature": 0.3,
+        "top_p": 0.9,
+        "max_output_tokens": 128,
+    }
+
+
+def test_gemini_streaming_forwards_tokens_and_returns_full_text() -> None:
+    fake = FakeGeminiClient()
+    client = GeminiChatClient(_gemini_settings(), client=fake)
+    received: list[str] = []
+
+    answer = client.generate(
+        [{"role": "user", "content": "hi"}], on_token=received.append
+    )
+
+    assert answer == "Hi there"
+    assert received == ["Hi", " there"]
+
+
+def test_gemini_requires_at_least_one_message() -> None:
+    client = GeminiChatClient(_gemini_settings(), client=FakeGeminiClient())
+    with pytest.raises(LLMError):
+        client.generate([])
+
+
+def test_gemini_missing_key_raises_at_client_level() -> None:
+    client = GeminiChatClient(
+        make_settings(llm_provider="gemini", gemini_api_key=None)
+    )
+    with pytest.raises(LLMError):
+        client.generate([{"role": "user", "content": "hi"}])
+
+
+def test_gemini_sdk_errors_are_wrapped_and_key_is_redacted() -> None:
+    secret = "google_secret_1234"
+
+    class ExplodingClient:
+        models = SimpleNamespace(
+            generate_content=lambda **_: (_ for _ in ()).throw(
+                RuntimeError(f"request failed with {secret}")
+            )
+        )
+
+    client = GeminiChatClient(_gemini_settings(), client=ExplodingClient())
+    with pytest.raises(LLMError) as exc:
+        client.generate([{"role": "user", "content": "hi"}])
+    assert secret not in str(exc.value)
+    assert "[REDACTED]" in str(exc.value)
+
+
+def test_gemini_describe_masks_api_key() -> None:
+    secret = "google_secret_1234"
+    described = GeminiChatClient(
+        _gemini_settings(), client=FakeGeminiClient()
+    ).describe()
+    assert described["provider"] == "gemini"
+    assert described["api_key"] == mask_secret(secret)
+    assert secret not in str(described)

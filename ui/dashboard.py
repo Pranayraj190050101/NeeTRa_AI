@@ -1,11 +1,4 @@
-"""Dashboard tab - the landing page of the platform.
-
-Shows the welcome section, the daily motivation, quick statistics, one card per
-subject and the four shortcuts the product brief asks for.  Every number comes
-from :class:`learning.service.GeniePlatform` (i.e. the progress store and the
-chapter catalog) - the dashboard ships no static content of its own, so it is
-equally honest on day one of a fresh index.
-"""
+"""Compact dashboard for doubt solving and chapter-based practice."""
 
 from __future__ import annotations
 
@@ -15,11 +8,9 @@ from learning.service import GeniePlatform, QUICK_ACTIONS
 from ui.components import (
     bar,
     chip_line,
-    dashboard_heading,
     esc,
     pct,
     table,
-    weak_areas_md,
 )
 
 __all__ = [
@@ -208,18 +199,16 @@ def dashboard_markdown(platform: GeniePlatform) -> str:
     payload = platform.dashboard()
     stats = payload["stats"]
     weak = platform.progress.weak_areas(limit=3)
-    weak_topics = chip_line((area.name for area in weak), empty="Take a practice test to reveal focus topics")
+    weak_topics = chip_line((area.name for area in weak), empty="No weak topics yet")
     return "\n\n".join(
         [
-            "## NEETra AI\nYour Personal NEET Doubt Solver, Practice Partner and Rank Improver",
-            "### Your progress\n\n"
-            + table(
-                ("Questions answered", "Practice attempted", "Accuracy", "Weak topics"),
-                [(stats["questions"], stats["tests"], pct(stats["accuracy"]), weak_topics)],
+            "## Your NEET progress",
+            table(
+                ("Questions Asked", "Practice Attempts", "Accuracy", "Weak Topics"),
+                [(stats["doubts"], stats["tests"], pct(stats["accuracy"]), weak_topics)],
             ),
-            "### Quick actions\n\n"
-            + "Ask a Doubt · Practice Tests · Revision Planner · Mock Tests · Progress Dashboard",
-            recommended_topic_md(platform),
+            "Use **Ask Genie** to resolve a doubt or **Practice** to work through "
+            "chapter-based PYQ-style questions.",
         ]
     )
 
@@ -227,66 +216,44 @@ def dashboard_markdown(platform: GeniePlatform) -> str:
 # ---------------------------------------------------------------------------
 # Gradio layout
 # ---------------------------------------------------------------------------
-def build(gr: Any, platform: GeniePlatform, settings: Any, nav: Any | None = None) -> dict[str, Any]:
-    """Create the landing dashboard and return refs for its study shortcuts."""
+def build(gr: Any, platform: GeniePlatform, nav: Any | None = None) -> dict[str, Any]:
+    """Create the focused dashboard and its two primary shortcuts."""
     payload = platform.dashboard()
     stats = payload["stats"]
     weak_areas = platform.progress.weak_areas(limit=5)
 
     with gr.Column(elem_classes=["genie-hero"]):
-        gr.Markdown(
-            "## Your Personal NEET Doubt Solver, Practice Partner and Rank Improver"
-        )
-    gr.Markdown("### Quick actions")
+        gr.Markdown("## Doubt solving and PYQ-based practice")
+        gr.Markdown("Resolve a concept with Genie, then practise by subject and chapter.")
     with gr.Row(elem_classes=["genie-dashboard-actions"]):
         action_cards: dict[str, Any] = {}
-        for key, title, description in (
-            ("ask_doubt", "💬 Ask a Doubt", "Get a clear, NEET-focused explanation."),
-            ("practice_tests", "🎯 Practice Tests", "Build confidence with focused questions."),
-            ("revision_planner", "🔄 Revision Planner", "Create a revision sheet or review weak topics."),
-            ("mock_tests", "📝 Mock Tests", "Attempt a timed-style practice set."),
-            ("progress_dashboard", "📈 Progress Dashboard", "Review accuracy, activity and focus areas."),
+        for key, title in (
+            ("ask-genie", "💬 Ask Genie"),
+            ("practice", "🎯 Start PYQ Practice"),
         ):
             with gr.Column(elem_classes=["genie-action-card"]):
-                action_cards[key] = gr.Button(
-                    title,
-                    variant="primary" if key == "ask_doubt" else "secondary",
-                )
-                gr.Markdown(description)
+                action_cards[key] = gr.Button(title, variant="primary")
 
     stats_widget = gr.Markdown(
-        "### Your progress\n\n"
-        + table(
-            ("Questions answered", "Practice attempted", "Accuracy", "Weak topics"),
+        "### Your progress\n\n" + table(
+            ("Questions Asked", "Practice Attempts", "Accuracy", "Weak Topics"),
             [
                 (
-                    stats["questions"],
+                    stats["doubts"],
                     stats["tests"],
                     pct(stats["accuracy"]),
                     chip_line(
                         (area.name for area in weak_areas),
-                        empty="Take a practice test to reveal focus topics",
+                        empty="No weak topics yet",
                     ),
                 )
             ],
         ),
         elem_classes=["genie-main-card"],
     )
-    weak_widget = gr.Markdown(
-        "### Focus topics\n\n"
-        + weak_areas_md(
-            weak_areas,
-            empty_hint="_Your focus topics will appear after your first practice test._",
-        )
-    )
-    recommendation_widget = gr.Markdown(recommended_topic_md(platform))
-    guidance_md = gr.Markdown()
     refresh_btn = gr.Button("Refresh dashboard", size="sm")
     return {
         "stats": stats_widget,
-        "weak": weak_widget,
-        "recommendation": recommendation_widget,
-        "guidance": guidance_md,
         "buttons": action_cards,
         "refresh": refresh_btn,
         "nav": nav,
@@ -294,99 +261,43 @@ def build(gr: Any, platform: GeniePlatform, settings: Any, nav: Any | None = Non
 
 
 def wire(
-    gr: Any,
     platform: GeniePlatform,
-    refs: Mapping[str, Any],
     nav: Any,
     dashboard_refs: Mapping[str, Any],
 ) -> None:
-    """Attach the quick-action handlers once every tab exists.
-
-    Each shortcut configures the module it opens (answer mode or test scope,
-    plus a drafted question where one makes sense) and, on Gradio builds that
-    support it, switches to that tab.  The guidance panel always explains the
-    next click, so the shortcut is usable even without tab switching.
-    """
-    targets = {
-        "ask_mode": refs.get("ask_mode"),
-        "ask_message": refs.get("ask_message"),
-        "practice_scope": refs.get("practice_scope"),
-    }
-    action_map = {
-        "ask_doubt": ("ask_doubt", "ask-genie"),
-        "practice_tests": ("practice_mcqs", "practice"),
-        "revision_planner": (None, "revision"),
-        "mock_tests": ("mock_test", "practice"),
-        "progress_dashboard": (None, "progress"),
-    }
-    for key, button in dashboard_refs["buttons"].items():
-        action_key, target_tab = action_map[key]
-        action_names = _ACTION_TARGETS.get(action_key or "", ())
-        names = tuple(name for name in action_names if targets.get(name) is not None)
-        outputs = [dashboard_refs["guidance"]] + [targets[name] for name in names] + nav.outputs
-
-        def handler(
-            selected_action: str | None = action_key,
-            wanted: tuple[str, ...] = names,
-            destination: str = target_tab,
-        ) -> list[Any]:
-            if selected_action:
-                plan = quick_action_plan(platform, selected_action)
-                guidance = plan["markdown"]
-            else:
-                guidance = (
-                    "**Opening the Revision Hub.** Choose a sheet type and topic to get started."
-                    if destination == "revision"
-                    else "**Opening Progress.** Review your practice history and accuracy."
-                )
-                plan = {"value": None, "seed": None}
-            values: list[Any] = [guidance]
-            for name in wanted:
-                if name == "ask_mode":
-                    values.append(gr.update(value=plan["value"]))
-                elif name == "ask_message":
-                    values.append(gr.update(value=plan["seed"]))
-                elif name == "practice_scope":
-                    values.append(gr.update(value=plan["value"]))
-            return values + nav.tail(destination)
-
-        button.click(handler, inputs=None, outputs=outputs, queue=False)
+    """Route the two Dashboard shortcuts to the primary student journeys."""
+    for destination, button in dashboard_refs["buttons"].items():
+        button.click(
+            lambda selected=destination: nav.tail(selected),
+            inputs=None,
+            outputs=nav.outputs,
+            queue=False,
+        )
 
     def refresh() -> list[Any]:
         payload = platform.dashboard()
         weak = platform.progress.weak_areas(limit=5)
         current_stats = payload["stats"]
         return [
-            "### Your progress\n\n"
-            + table(
-                ("Questions answered", "Practice attempted", "Accuracy", "Weak topics"),
+            "### Your progress\n\n" + table(
+                ("Questions Asked", "Practice Attempts", "Accuracy", "Weak Topics"),
                 [
                     (
-                        current_stats["questions"],
+                        current_stats["doubts"],
                         current_stats["tests"],
                         pct(current_stats["accuracy"]),
                         chip_line(
                             (area.name for area in weak),
-                            empty="Take a practice test to reveal focus topics",
+                            empty="No weak topics yet",
                         ),
                     )
                 ],
-            ),
-            "### Focus topics\n\n"
-            + weak_areas_md(
-                weak,
-                empty_hint="_Your focus topics will appear after your first practice test._",
-            ),
-            recommended_topic_md(platform),
+            )
         ]
 
     dashboard_refs["refresh"].click(
         refresh,
         inputs=None,
-        outputs=[
-            dashboard_refs["stats"],
-            dashboard_refs["weak"],
-            dashboard_refs["recommendation"],
-        ],
+        outputs=[dashboard_refs["stats"]],
         queue=False,
     )

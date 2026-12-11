@@ -127,12 +127,11 @@ def main() -> int:
 
     # --- answer modes -------------------------------------------------------
     check(
-        "the five required sections are the Detailed contract",
+        "the four required sections are the Detailed contract",
         EXPLANATION_SECTIONS
         == (
             "\U0001f4d8 Concept Explanation",
-            "\U0001f3af NEET Importance",
-            "\U0001f9e0 Key Points To Remember",
+            "\U0001f3af NEET Tip",
             "\u26a0 Common Student Mistakes",
             "\u2705 Quick Revision Notes",
         ),
@@ -155,8 +154,7 @@ def main() -> int:
         "missing_sections lists what the model skipped",
         missing_sections(messy, AnswerMode.DETAILED)
         == [
-            "\U0001f3af NEET Importance",
-            "\U0001f9e0 Key Points To Remember",
+            "\U0001f3af NEET Tip",
             "\u26a0 Common Student Mistakes",
         ],
         str(missing_sections(messy, AnswerMode.DETAILED)),
@@ -164,8 +162,7 @@ def main() -> int:
     repaired = enforce_format(messy, AnswerMode.DETAILED, subject="biology", context="")
     check("headings are standardised", repaired.relabelled >= 1, repaired.summary())
     check("missing sections are appended", repaired.added == [
-        "\U0001f3af NEET Importance",
-        "\U0001f9e0 Key Points To Remember",
+        "\U0001f3af NEET Tip",
         "\u26a0 Common Student Mistakes",
     ], str(repaired.added))
     check("repaired text carries every canonical heading", all(
@@ -195,7 +192,15 @@ def main() -> int:
         "mode_pyq_focus.txt": set(),
         "learn_chapter_user.txt": {"$subject", "$chapter", "$context", "$focus"},
         "learn_chapter_system.txt": set(),
-        "mcq_user.txt": {"$subject", "$scope", "$target", "$mcq_count", "$context"},
+        "mcq_user.txt": {
+            "$subject",
+            "$scope",
+            "$target",
+            "$mcq_count",
+            "$difficulty",
+            "$pyq_mode",
+            "$context",
+        },
         "mcq_system.txt": set(),
         "revision_user.txt": {"$subject", "$target", "$context", "$guidance"},
         "revision_system.txt": set(),

@@ -136,7 +136,9 @@ class PDFDocumentLoader:
             try:
                 raw_text = page.extract_text() or ""
             except Exception as exc:  # malformed page inside an otherwise valid PDF
+                message = f"page {page_number} could not be parsed: {exc}"
                 logger.warning("Page %d of %s could not be parsed: %s", page_number, path.name, exc)
+                self.failures.append({"file": path.name, "error": message})
                 continue
             text = _MULTI_SPACE_RE.sub(" ", clean_text(raw_text))
             documents.append(

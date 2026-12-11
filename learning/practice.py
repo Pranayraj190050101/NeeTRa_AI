@@ -23,7 +23,7 @@ from learning.assessment import GradedTest, MCQuestion, grade, merge_answer_key,
 from learning.catalog import Chapter, ChapterCatalog
 from learning.generation import GenieGenerator, Grounding
 from learning.progress import ProgressStore
-from utils.constants import Subject, TestScope
+from utils.constants import PracticeDifficulty, Subject, TestScope
 from utils.logging_utils import get_logger
 from utils.text_utils import clean_text, truncate
 
@@ -43,6 +43,8 @@ class PracticeSet:
     questions: list[MCQuestion] = field(default_factory=list)
     chapter: str = ""
     topic: str = ""
+    difficulty: str = PracticeDifficulty.MODERATE.value
+    pyq_mode: bool = False
     citations: list[dict[str, Any]] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
     seconds: float = 0.0
@@ -67,6 +69,8 @@ class PracticeSet:
             f"**{self.count} questions** · grounded in "
             f"{len(self.citations)} indexed passage(s)"
             + (f" · chapter `{self.chapter}`" if self.chapter else ""),
+            f"**Difficulty:** {PracticeDifficulty.coerce(self.difficulty).label}"
+            + (" · **PYQ-style practice** (AI-generated, not official past-paper questions)" if self.pyq_mode else ""),
         ]
         if not self.questions:
             head.append("\n_No questions could be extracted from the model output._")
@@ -98,6 +102,8 @@ class PracticeSet:
             "subject": self.subject,
             "chapter": self.chapter,
             "topic": self.topic,
+            "difficulty": self.difficulty,
+            "pyq_mode": self.pyq_mode,
             "questions": [question.as_dict() for question in self.questions],
             "citations": self.citations,
             "notices": self.notices,
@@ -141,9 +147,12 @@ class PracticeService:
         subject: str | None = None,
         target: str = "",
         count: int | None = None,
+        difficulty: PracticeDifficulty | str = PracticeDifficulty.MODERATE,
+        pyq_mode: bool = False,
     ) -> PracticeSet:
         """Build one test.  ``target`` is a chapter name or a free-text topic."""
         resolved_scope = scope if isinstance(scope, TestScope) else TestScope.coerce(scope)
+        resolved_difficulty = PracticeDifficulty.coerce(difficulty)
         wanted = max(2, min(int(count or self.settings.test_question_count), MAX_TEST_QUESTIONS))
         chapter = self._match_chapter(target, subject) if resolved_scope is not TestScope.TOPIC else None
         label = (chapter.name if chapter else "") or clean_text(target) or (
@@ -151,9 +160,11 @@ class PracticeService:
             if resolved_scope is TestScope.SUBJECT
             else "Mixed practice"
         )
-        title = f"{label} - {resolved_scope.label}"
+        title = f"{label} · {resolved_difficulty.label}"
+        if pyq_mode:
+            title += " · PYQ-style"
 
-        query = _search_query(resolved_scope, label, subject)
+        query = _search_query(resolved_scope, label, subject, pyq_mode=pyq_mode)
         passages = max(4, int(round(self.settings.top_k * resolved_scope.retrieval_factor)))
         grounding = self.generator.ground(
             query,
@@ -171,6 +182,8 @@ class PracticeService:
             subject=Subject.coerce(subject, default=Subject.GENERAL).label,
             scope=resolved_scope.label,
             target=label,
+            difficulty=resolved_difficulty.label,
+            pyq_mode="yes" if pyq_mode else "no",
             context=grounding.context or "(no indexed passages were found)",
         )
         raw = ""
@@ -184,6 +197,8 @@ class PracticeService:
                 subject=str(subject or "general"),
                 chapter=chapter.name if chapter else "",
                 topic="" if chapter else label,
+                difficulty=resolved_difficulty.value,
+                pyq_mode=pyq_mode,
                 notices=list(grounding.notices)
                 + [f"The language model could not produce the test: {exc}"],
                 citations=grounding.citations,
@@ -217,6 +232,8 @@ class PracticeService:
             questions=questions[:wanted],
             chapter=chapter.name if chapter else "",
             topic="" if chapter else label,
+            difficulty=resolved_difficulty.value,
+            pyq_mode=pyq_mode,
             citations=grounding.citations,
             notices=notices,
             seconds=0.0,
@@ -294,16 +311,23 @@ class PracticeService:
         return self.catalog().find(target, subject)
 
 
-def _search_query(scope: TestScope, label: str, subject: str | None) -> str:
+def _search_query(
+    scope: TestScope,
+    label: str,
+    subject: str | None,
+    *,
+    pyq_mode: bool = False,
+) -> str:
     """A retrieval query that favours question-able material."""
+    style = "NEET previous-year question patterns statement assertion reason match" if pyq_mode else "NEET single-correct practice"
     if scope is TestScope.SUBJECT:
         return (
             f"{subject or label} important definitions laws formulas exceptions "
-            "frequently asked statements"
+            f"frequently asked statements {style}"
         )
     return (
         f"{label} concepts definitions formulas conditions exceptions "
-        "statement based questions for NEET"
+        f"statement based questions for NEET {style}"
     )
 
 

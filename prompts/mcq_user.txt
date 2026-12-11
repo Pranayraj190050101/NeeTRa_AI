@@ -4,11 +4,14 @@ Subject: $subject
 Test type: $scope
 Target: $target
 Questions required: $mcq_count
+Difficulty: $difficulty
+PYQ-style mode: $pyq_mode
 
 REFERENCE BLOCKS FROM THE STUDENT'S OWN BOOKS
 $context
 
-Write $mcq_count single-correct NEET-style questions on the target above, in the
-exact field format your instructions define. Use only material from the
-reference blocks where they cover the target, and give every question a TOPIC
-label specific enough to expose a weak area.
+Write $mcq_count single-correct questions on the target above at the requested
+difficulty and mode, in the exact field format your instructions define.
+Prioritise the supplied NCERT material and give every question a TOPIC label
+specific enough to expose a weak area. PYQ-style mode means newly written
+questions that imitate NEET framing, never verbatim or claimed official PYQs.

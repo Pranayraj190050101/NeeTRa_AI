@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from config import Settings
 from llm.base import LLMClient
+from llm.gemini_client import GeminiChatClient
 from llm.groq_client import GroqChatClient
 from llm.huggingface_client import HuggingFaceChatClient
 from llm.mock_client import MockLLM
@@ -28,7 +29,7 @@ class LLMFactory:
         """Instantiate the client for the resolved provider.
 
         Construction is cheap for every provider: HuggingFace loads its weights
-        lazily and Groq builds its SDK client on first ``generate`` call.
+        lazily, and hosted SDK clients are built on first ``generate`` call.
         """
         provider = settings.resolved_llm_provider
 
@@ -39,17 +40,21 @@ class LLMFactory:
         if provider == "mock":
             logger.warning(
                 "Starting with the MOCK LLM provider - answers are placeholders. "
-                "Set LLM_PROVIDER=groq or LLM_PROVIDER=huggingface for real tutoring."
+                "Set LLM_PROVIDER=groq, gemini or huggingface for real tutoring."
             )
             return MockLLM(settings)
         if provider == "groq":
             logger.info("Using Groq LLM: %s", settings.groq_model)
             return GroqChatClient(settings)
+        if provider == "gemini":
+            logger.info("Using Gemini LLM: %s", settings.gemini_model)
+            return GeminiChatClient(settings)
         if provider == "huggingface":
             logger.info("Using HuggingFace LLM: %s", settings.llm_model)
             return HuggingFaceChatClient(settings)
 
         # Unreachable: validate_llm_provider() rejects unknown providers above.
         raise ValueError(  # pragma: no cover - defensive
-            f"Unsupported LLM provider '{provider}' (expected groq | huggingface | mock)"
+            f"Unsupported LLM provider '{provider}' "
+            "(expected groq | gemini | huggingface | mock)"
         )
